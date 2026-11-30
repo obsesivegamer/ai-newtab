@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ArchiveArticleMeta } from "@homepage/agent-core";
+import { IS_WEB } from "@/lib/platform";
 import { groupByDay, readingMinutes, SHORT_WORDS } from "../format";
-import { LIBRARY_DAYS, LIBRARY_LIMIT, type ArchiveListState } from "../useArchiveList";
+import { LIBRARY_DAYS, LIBRARY_LIMIT, libraryErrorCopy, type ArchiveListState } from "../useArchiveList";
 
 const COLLAPSED_SOURCES = 7;
 
@@ -133,6 +134,7 @@ export function Library({
     setQuery("");
     setSource(null);
   };
+  const errorCopy = state.status === "error" ? libraryErrorCopy(state.kind, IS_WEB) : null;
 
   return (
     <div className="lib">
@@ -223,27 +225,20 @@ export function Library({
         />
       )}
 
-      {state.status === "error" && state.kind === "down" && (
+      {state.status === "error" && errorCopy && (
         <Notice
-          title="Amber isn't running."
-          body="Start Amber (its run script, or its launchd service), then try again."
+          title={errorCopy.title}
+          body={state.kind === "other" ? state.detail : errorCopy.body}
           hint={archiveUrl ? `Looking for it at ${archiveUrl}` : undefined}
-          action={{ label: "Retry", onClick: onReload }}
-        />
-      )}
-      {state.status === "error" && state.kind === "no-api" && (
-        <Notice
-          title="Amber is running, but it has no article API."
-          body="This version of Amber predates the JSON API the library reads. Update it and restart."
-          hint={archiveUrl ?? undefined}
-          action={{ label: "Retry", onClick: onReload }}
-        />
-      )}
-      {state.status === "error" && state.kind === "other" && (
-        <Notice
-          title="Amber didn't answer properly."
-          body={state.detail}
-          action={{ label: "Retry", onClick: onReload }}
+          action={{
+            label: errorCopy.action,
+            onClick:
+              state.kind === "unauthorized" && IS_WEB
+                ? () => window.location.assign(`/login?next=${encodeURIComponent("/app/")}`)
+                : state.kind === "unauthorized"
+                  ? onOpenSettings
+                  : onReload,
+          }}
         />
       )}
 

@@ -1,4 +1,5 @@
 import { anySignal, hostOf, normalizeArchiveUrl, type ArchiveArticle, type ArchiveArticleMeta } from "@homepage/agent-core";
+import { amberFetchInit } from "./amber-auth";
 import { createArchiveBridge } from "./archive";
 
 /**
@@ -138,12 +139,15 @@ async function call(
 ): Promise<{ status: number; body: any }> {
   if (init.signal?.aborted) throw new ArticleFetchError("aborted");
   const timeout = AbortSignal.timeout(init.timeoutMs ?? REQUEST_TIMEOUT_MS);
+  const auth = await amberFetchInit(
+    init.body === undefined && init.rawBody === undefined ? undefined : { "Content-Type": "application/json" },
+  );
   let response: Response;
   try {
     response = await fetch(url, {
       method: init.method ?? "GET",
-      headers:
-        init.body === undefined && init.rawBody === undefined ? undefined : { "Content-Type": "application/json" },
+      credentials: auth.credentials,
+      headers: auth.headers,
       body: init.rawBody ?? (init.body === undefined ? undefined : JSON.stringify(init.body)),
       signal: init.signal ? anySignal([timeout, init.signal]) : timeout,
     });

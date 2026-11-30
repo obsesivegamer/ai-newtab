@@ -5,6 +5,7 @@ import {
   type ArchiveArticleMeta,
   type ArchiveBridge,
 } from "@homepage/agent-core";
+import { amberFetchInit } from "./amber-auth";
 
 export const DEFAULT_ARCHIVE_URL = "http://127.0.0.1:8080";
 
@@ -114,9 +115,18 @@ function toMeta(base: string, s: ApiSnapshot): ArchiveArticleMeta {
 
 async function getJson<T>(url: string, timeoutMs: number, signal?: AbortSignal): Promise<T> {
   const timeout = AbortSignal.timeout(timeoutMs);
-  const response = await fetch(url, { signal: signal ? anySignal([timeout, signal]) : timeout });
+  const auth = await amberFetchInit();
+  const response = await fetch(url, {
+    credentials: auth.credentials,
+    headers: auth.headers,
+    signal: signal ? anySignal([timeout, signal]) : timeout,
+  });
   if (!response.ok) throw new Error(`archive responded ${response.status} for ${url}`);
-  return (await response.json()) as T;
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new Error("Amber's reply was not JSON");
+  }
 }
 
 /** The bridge the new-tab page uses: `getArticles` can be cancelled by the caller. */
@@ -144,12 +154,16 @@ export function createArchiveBridge(archiveUrl: string): CancellableArchiveBridg
     return normalized;
   };
   return {
-    async listArticles({ sinceDays, limit }) {
+    async listArticles({ sinceDays, limit, signal }: { sinceDays: number; limit: number; signal?: AbortSignal }) {
       const base = need();
       const list = await getJson<ApiList>(
         `${base}/api/snapshots?since_days=${sinceDays}&limit=${limit}`,
         LIST_TIMEOUT_MS,
+        signal,
       );
+      if (!list || !Array.isArray(list.snapshots) || !Array.isArray(list.sources) || typeof list.total_usable !== "number") {
+        throw new Error("Amber's reply was not a library list");
+      }
       return {
         totalUsable: list.total_usable,
         sources: list.sources,

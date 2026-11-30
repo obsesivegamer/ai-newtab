@@ -1,0 +1,18 @@
+[
+  {"name": "Financial Times", "url": "https://www.ft.com/rss/home"},
+  {"name": "The New York Times", "url": "https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml"},
+  {"name": "The Washington Post", "url": "https://www.washingtonpost.com/arcio/rss/category/national/"},
+  {"name": "The New Yorker", "url": "https://www.newyorker.com/feed/everything"},
+  {"name": "POLITICO", "url": "https://rss.politico.com/politics-news.xml"},
+  {"name": "The Atlantic", "url": "https://www.theatlantic.com/feed/all/"},
+  {"name": "The Wall Street Journal", "url": "https://feeds.content.dowjones.io/public/rss/RSSWorldNews"},
+  {"name": "Ars Technica", "url": "https://feeds.arstechnica.com/arstechnica/index"},
+  {"name": "Reuters", "url": "https://www.reuters.com/arc/outboundfeeds/news-sitemap/?outputType=xml"},
+  {"name": "The Guardian", "url": "https://www.theguardian.com/world/rss"},
+  {"name": "The Intercept", "url": "https://theintercept.com/feed/?rss"},
+  {"name": "Hacker News", "url": "https://news.ycombinator.com/rss"},
+  {"name": "CBC News", "url": "https://www.cbc.ca/webfeed/rss/rss-topstories"},
+  {"name": "Bloomberg", "url": "https://feeds.bloomberg.com/politics/news.rss"},
+  {"name": "Axios", "url": "https://api.axios.com/feed/"},
+  {"name": "The Verge", "url": "https://www.theverge.com/rss/index.xml"}
+]

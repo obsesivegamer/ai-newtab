@@ -145,7 +145,7 @@ export interface GetArchiveArticlesResult {
  * orchestrator — a build without one just has no archive tools to answer.
  */
 export interface ArchiveBridge {
-  listArticles(args: { sinceDays: number; limit: number }): Promise<{
+  listArticles(args: { sinceDays: number; limit: number; signal?: AbortSignal }): Promise<{
     totalUsable: number;
     sources: GetArchiveResult["sources"];
     articles: ArchiveArticleMeta[];

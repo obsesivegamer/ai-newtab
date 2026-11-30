@@ -5,10 +5,12 @@ import { createArchiveBridge } from "@/lib/archive";
 export const LIBRARY_DAYS = 90;
 export const LIBRARY_LIMIT = 200;
 
+export type ArchiveErrorKind = "down" | "unauthorized" | "no-api" | "other";
+
 export type ArchiveListState =
   | { status: "loading" }
   | { status: "off" }
-  | { status: "error"; kind: "down" | "no-api" | "other"; detail: string }
+  | { status: "error"; kind: ArchiveErrorKind; detail: string }
   | {
       status: "ready";
       articles: ArchiveArticleMeta[];
@@ -16,16 +18,131 @@ export type ArchiveListState =
       totalUsable: number;
     };
 
-/** Turn a thrown fetch/HTTP error into the three situations the UI tells apart. */
-export function classifyArchiveError(err: unknown): { kind: "down" | "no-api" | "other"; detail: string } {
+const NETWORK_CODES = new Set([
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ECONNRESET",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+]);
+
+/**
+ * An HTTP status is never "couldn't reach". 401/403 ask for a sign-in. 404 means
+ * this server has no library route. Anything that never produced a status (the
+ * request never arrived, a timeout, an abort) is a reachability failure.
+ */
+export function classifyArchiveError(err: unknown): { kind: ArchiveErrorKind; detail: string } {
   const message = err instanceof Error ? err.message : String(err);
-  const http = /responded (\d+)/.exec(message);
+  const http = /(?:responded|answered)\s+(\d{3})\b/.exec(message) ?? /\bHTTP\s+(\d{3})\b/.exec(message);
   if (http) {
-    return http[1] === "404"
-      ? { kind: "no-api", detail: message }
-      : { kind: "other", detail: `Amber answered with an error (${http[1]}).` };
+    const status = http[1];
+    if (status === "401" || status === "403") return { kind: "unauthorized", detail: message };
+    if (status === "404") return { kind: "no-api", detail: message };
+    return { kind: "other", detail: `Amber answered with an error (${status}).` };
   }
-  return { kind: "down", detail: message };
+  const name = err instanceof Error ? err.name : "";
+  const coded = err as { code?: string; cause?: { code?: string } };
+  const code = coded.code ?? coded.cause?.code;
+  const noStatus =
+    name === "TimeoutError" ||
+    name === "AbortError" ||
+    (typeof code === "string" && NETWORK_CODES.has(code)) ||
+    /failed to fetch|load failed|networkerror|network error|econnreset|econnrefused|enotfound|getaddrinfo|fetch failed|unable to connect|connection refused|socket connection|timed out|operation was aborted/i.test(
+      message,
+    );
+  if (noStatus) return { kind: "down", detail: message };
+  return { kind: "other", detail: message };
+}
+
+/** Two more tries, only when the first never got an HTTP status. */
+export const LIBRARY_RETRY_DELAYS_MS = [400, 1000];
+
+export function shouldRetryArchiveLoad(err: unknown): boolean {
+  return classifyArchiveError(err).kind === "down";
+}
+
+export function libraryErrorCopy(
+  kind: ArchiveErrorKind,
+  isWeb: boolean,
+): { title: string; body: string; action: string } {
+  switch (kind) {
+    case "down":
+      return {
+        title: "Couldn't reach your Amber library.",
+        body: "The request didn't reach Amber. Try again.",
+        action: "Retry",
+      };
+    case "unauthorized":
+      return {
+        title: "Sign in to Amber.",
+        body: isWeb
+          ? "This archive requires a password. Sign in, then try again."
+          : "This archive requires a password. Set it in Settings (the username is amber), then try again.",
+        action: isWeb ? "Sign in" : "Open settings",
+      };
+    case "no-api":
+      return {
+        title: "This Amber server doesn't support the library.",
+        body: "It answered, but it has no article list at /api/snapshots. Update Amber, then try again.",
+        action: "Retry",
+      };
+    default:
+      return {
+        title: "Amber didn't answer properly.",
+        body: "The reply wasn't a library list. Try again in a moment.",
+        action: "Retry",
+      };
+  }
+}
+
+function wait(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new DOMException("aborted", "AbortError"));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new DOMException("aborted", "AbortError"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/**
+ * GET /api/snapshots. A failure that never produced an HTTP status (the request
+ * died before Amber saw it, a timeout, an abort) is tried twice more, with a
+ * short pause, before it is reported. A real status is returned on the first try.
+ */
+export async function loadArchiveList(
+  archiveUrl: string,
+  opts: { signal?: AbortSignal; sleep?: (ms: number, signal?: AbortSignal) => Promise<void> } = {},
+): Promise<{ articles: ArchiveArticleMeta[]; sources: GetArchiveResult["sources"]; totalUsable: number }> {
+  const pause = opts.sleep ?? wait;
+  const attempts = LIBRARY_RETRY_DELAYS_MS.length + 1;
+  let last: unknown;
+  for (let i = 0; i < attempts; i++) {
+    if (i > 0) await pause(LIBRARY_RETRY_DELAYS_MS[i - 1], opts.signal);
+    if (opts.signal?.aborted) throw opts.signal.reason ?? new DOMException("aborted", "AbortError");
+    try {
+      const result = await createArchiveBridge(archiveUrl).listArticles({
+        sinceDays: LIBRARY_DAYS,
+        limit: LIBRARY_LIMIT,
+        signal: opts.signal,
+      });
+      const articles = [...result.articles].sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+      return { articles, sources: result.sources, totalUsable: result.totalUsable };
+    } catch (err) {
+      last = err;
+      if (opts.signal?.aborted || !shouldRetryArchiveLoad(err) || i === attempts - 1) throw err;
+    }
+  }
+  throw last;
 }
 
 /**
@@ -42,20 +159,20 @@ export function useArchiveList(archiveUrl: string | null) {
       setState({ status: "off" });
       return;
     }
+    const controller = new AbortController();
     let cancelled = false;
     setState({ status: "loading" });
-    createArchiveBridge(archiveUrl)
-      .listArticles({ sinceDays: LIBRARY_DAYS, limit: LIBRARY_LIMIT })
+    loadArchiveList(archiveUrl, { signal: controller.signal })
       .then((result) => {
         if (cancelled) return;
-        const articles = [...result.articles].sort((a, b) => b.savedAt.localeCompare(a.savedAt));
-        setState({ status: "ready", articles, sources: result.sources, totalUsable: result.totalUsable });
+        setState({ status: "ready", ...result });
       })
       .catch((err) => {
         if (!cancelled) setState({ status: "error", ...classifyArchiveError(err) });
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [archiveUrl, attempt]);
 

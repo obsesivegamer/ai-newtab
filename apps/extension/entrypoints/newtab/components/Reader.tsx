@@ -31,7 +31,7 @@ type Load =
       noText?: boolean;
     };
 
-const UNREACHABLE = "Couldn't reach Amber. Is it running? Start it (its run script, or its launchd service).";
+const UNREACHABLE = "Couldn't reach Amber. Check that it's running, then try again.";
 const NO_TEXT = "Amber has no readable text for this article.";
 
 type FetchResult = { article: ArchiveArticle } | { error: string };
@@ -180,6 +180,7 @@ function fetchProblem(
 
 function failureMessage(reason: string): string {
   if (/responded 404/.test(reason)) return NO_TEXT;
+  if (/responded 401|responded 403/.test(reason)) return "Amber needs you to sign in.";
   if (/responded \d+/.test(reason)) return "Amber answered with an error.";
   return UNREACHABLE;
 }

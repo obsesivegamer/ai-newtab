@@ -192,7 +192,7 @@ export function createNodeArchiveBridge(baseUrl = DEFAULT_AMBER_URL): ArchiveBri
   });
 
   return {
-    async listArticles({ sinceDays, limit }) {
+    async listArticles({ sinceDays, limit }: { sinceDays: number; limit: number; signal?: AbortSignal }) {
       const list = await getJson<{
         total_usable: number;
         sources: Array<{ site: string; count: number; latest: string }>;

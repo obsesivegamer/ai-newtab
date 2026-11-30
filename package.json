@@ -9,6 +9,7 @@
     "typecheck": "pnpm -r typecheck",
     "test": "bun test harness/",
     "agent:run": "bun harness/run-agent.ts",
+    "today:build": "bun harness/run-today-cli.ts",
     "agent:verify": "bun harness/verify-homepage.ts",
     "agent:resume-test": "bun harness/test-resume.ts crash && bun harness/test-resume.ts resume",
     "agent:retention": "bun harness/check-retention.ts",
