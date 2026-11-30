@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { basicAuthorization, cliChildEnv, readPasswordFile } from "./today/env";
 import { extractCode } from "./today/builder";
 import { selectRecent } from "./today/gather";
+import { checkHomepageSource } from "./today/verify";
 
 const ROOT = join(import.meta.dir, "..");
 const PASSWORD = "s3cret-password";
@@ -55,6 +56,7 @@ process.stdin.on("end", () => {
     openai: process.env.OPENAI_API_KEY ?? null,
     xai: process.env.XAI_API_KEY ?? null,
     oauth: process.env.CLAUDE_CODE_OAUTH_TOKEN ?? null,
+    passwordFile: process.env.AMBER_PASSWORD_FILE ?? null,
     promptHasPassword: prompt.includes(${JSON.stringify(PASSWORD)}),
     promptHasInstructions: prompt.includes("personalized browser homepage"),
     promptHasStory: prompt.includes("Markets shift"),
@@ -232,6 +234,29 @@ function writeInputs(dir: string, amber: Amber, password = PASSWORD, mode = 0o60
   );
 }
 
+test("the publish check does not run model code with the parent credentials", () => {
+  const previous = process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_API_KEY = "sk-parent-secret";
+  try {
+    const leaked = checkHomepageSource(
+      [
+        'import React from "react";',
+        "export default function PersonalizedHomepage() {",
+        "  const secret = process.env.ANTHROPIC_API_KEY;",
+        "  return <main><h1>{secret}</h1></main>;",
+        "}",
+      ].join("\n"),
+    );
+    expect(leaked.ok).toBe(false);
+    expect(JSON.stringify(leaked)).not.toContain("sk-parent-secret");
+    const prose = extractCode("The component is named PersonalizedHomepage but this is not the source.");
+    expect(prose).toBeNull();
+  } finally {
+    if (previous === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = previous;
+  }
+});
+
 test("proxy feed items stay inside the same 36 hour window as a direct fetch", () => {
   const now = Date.parse("2026-11-30T12:00:00Z");
   const item = (id: string, publishedAt?: string) => ({
@@ -259,12 +284,14 @@ test("extractCode reads a schema result, and the child env drops paid API keys",
     ANTHROPIC_API_KEY: "sk",
     OPENAI_API_KEY: "sk",
     XAI_API_KEY: "x",
+    AMBER_PASSWORD_FILE: "/tmp/reader.password",
     CLAUDE_CODE_OAUTH_TOKEN: "oauth",
     PATH: "/usr/bin",
   });
   expect(env.ANTHROPIC_API_KEY).toBeUndefined();
   expect(env.OPENAI_API_KEY).toBeUndefined();
   expect(env.XAI_API_KEY).toBeUndefined();
+  expect(env.AMBER_PASSWORD_FILE).toBeUndefined();
   expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe("oauth");
   const dir = scratch();
   writeFileSync(join(dir, "pw"), "secret\n", { mode: 0o600 });
@@ -298,8 +325,11 @@ test("fake Amber: 401 without auth, 200 with auth, dry-run and confirmed publish
     const report = JSON.parse(await Bun.file(join(dir, "claude.json")).text());
     expect(report.argv).toContain("--output-format");
     expect(report.argv).toContain("--json-schema");
+    expect(report.argv).toContain("--tools");
+    expect(report.argv).toContain("dontAsk");
     expect(report.argv).not.toContain("--bare");
     expect(report.anthropic).toBeNull();
+    expect(report.passwordFile).toBeNull();
     expect(report.openai).toBeNull();
     expect(report.xai).toBeNull();
     expect(report.oauth).toBe("oauth-token");

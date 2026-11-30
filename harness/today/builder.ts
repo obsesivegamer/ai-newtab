@@ -102,19 +102,29 @@ function unknownFlag(err: unknown): boolean {
   );
 }
 
-async function runWithFlagFallback(
+function mentionsFlag(err: unknown, flag: string): boolean {
+  return err instanceof CliFailure && `${err.stderr}\n${err.message}`.includes(flag);
+}
+
+/**
+ * `optional` flags (JSON schema, JSON output) may be dropped if the CLI rejects
+ * them. The locked flags — no tools, dontAsk — are never removed. An unknown
+ * lock flag fails the builder instead of retrying with tools enabled.
+ */
+async function runLocked(
   bin: string,
-  args: string[],
-  fallbackArgs: string[] | null,
+  locked: string[],
+  optional: string[],
   prompt: string,
   timeoutMs: number,
   env: NodeJS.ProcessEnv,
 ): Promise<string> {
   try {
-    return await runCli(bin, args, prompt, timeoutMs, env);
+    return await runCli(bin, [...locked, ...optional], prompt, timeoutMs, env);
   } catch (err) {
-    if (fallbackArgs && unknownFlag(err)) return runCli(bin, fallbackArgs, prompt, timeoutMs, env);
-    throw err;
+    const named = optional.filter((flag) => flag.startsWith("--"));
+    if (!unknownFlag(err) || !named.some((flag) => mentionsFlag(err, flag))) throw err;
+    return runCli(bin, locked, prompt, timeoutMs, env);
   }
 }
 
@@ -151,7 +161,8 @@ export function extractCode(raw: string): string | null {
   } catch {
     /* plain text */
   }
-  if (trimmed.includes("PersonalizedHomepage")) return stripFence(trimmed);
+  const fence = /```(?:tsx|typescript|jsx|ts)\s*([\s\S]*?)```/.exec(trimmed);
+  if (fence && fence[1].includes("PersonalizedHomepage")) return fence[1].trim();
   return null;
 }
 
@@ -160,18 +171,38 @@ function stripFence(text: string): string {
   return (fence ? fence[1] : text).trim();
 }
 
+/** Grok tool ids that can read, write, run, or fetch. `--tools ""` is not "none" on this CLI. */
+const GROK_DENIED = [
+  "run_terminal_cmd",
+  "run_terminal_command",
+  "search_replace",
+  "write",
+  "write_file",
+  "create_file",
+  "apply_patch",
+  "delete_file",
+  "search_tool",
+  "use_tool",
+  "Agent",
+  "read_file",
+  "grep",
+  "list_dir",
+  "web_search",
+  "web_fetch",
+].join(",");
+
 function cliBuilder(
   name: string,
   bin: string,
-  args: string[],
-  fallbackArgs: string[] | null,
+  locked: string[],
+  optional: string[],
   timeoutMs: number,
   env: NodeJS.ProcessEnv,
 ): Builder {
   return {
     name,
     async run(prompt: string) {
-      const stdout = await runWithFlagFallback(bin, args, fallbackArgs, prompt, timeoutMs, env);
+      const stdout = await runLocked(bin, locked, optional, prompt, timeoutMs, env);
       const code = extractCode(stdout);
       if (!code) throw new CliFailure(`${name} produced no homepage source`, stdout, "", false, 0);
       return code;
@@ -186,16 +217,36 @@ export function createBuilders(env: NodeJS.ProcessEnv = process.env, timeoutMs =
     cliBuilder(
       "claude",
       claude,
-      ["-p", "--output-format", "json", "--json-schema", CODE_SCHEMA],
-      ["-p", "--output-format", "json"],
+      [
+        "-p",
+        "--output-format",
+        "json",
+        "--permission-mode",
+        "dontAsk",
+        "--tools",
+        "",
+        "--disallowedTools",
+        "*",
+        "--disallowedTools",
+        "mcp__*",
+        "--strict-mcp-config",
+      ],
+      ["--json-schema", CODE_SCHEMA],
       timeoutMs,
       env,
     ),
-    cliBuilder("grok", grok, ["-p", "--output-format", "json"], ["-p"], timeoutMs, env),
+    cliBuilder(
+      "grok",
+      grok,
+      ["-p", "--permission-mode", "dontAsk", "--disallowed-tools", GROK_DENIED, "--disable-web-search"],
+      ["--output-format", "json"],
+      timeoutMs,
+      env,
+    ),
   ];
   const codex = env.CODEX_BIN?.trim() || "codex";
   if (commandExists(codex)) {
-    builders.push(cliBuilder("codex", codex, ["exec"], null, timeoutMs, env));
+    builders.push(cliBuilder("codex", codex, ["exec", "--sandbox", "read-only"], [], timeoutMs, env));
   }
   return builders;
 }

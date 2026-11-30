@@ -5,14 +5,19 @@ import { join } from "node:path";
 /** Keys that make a subscription CLI bill a paid API instead of the login. */
 const PAID_API_KEYS = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "XAI_API_KEY"] as const;
 
+/** The parent already read these. The CLI does not need them, and a tool must not either. */
+const SECRET_PATH_KEYS = ["AMBER_PASSWORD_FILE", "AMBER_READER_PASSWORD", "AMBER_PASSWORD"] as const;
+
 /**
  * Env for a child CLI. `ANTHROPIC_API_KEY` is removed on purpose: when it is
  * set, Claude Code bills the API instead of the subscription OAuth token.
  * The OAuth token itself (`CLAUDE_CODE_OAUTH_TOKEN`) is left in place.
+ * The password file path is not.
  */
 export function cliChildEnv(parent: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...parent };
   for (const key of PAID_API_KEYS) delete env[key];
+  for (const key of SECRET_PATH_KEYS) delete env[key];
   return env;
 }
 
