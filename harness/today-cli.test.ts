@@ -311,6 +311,21 @@ test("proxy feed items stay inside the same 36 hour window as a direct fetch", (
   expect(picked.map((entry) => entry.id)).toEqual(["new", "undated"]);
 });
 
+test("grok's JSON text field is unescaped before the fence is read", () => {
+  const source = [
+    'import React from "react";',
+    "export default function PersonalizedHomepage() {",
+    "  return <main><h1>Today</h1></main>;",
+    "}",
+  ].join("\n");
+  const grok = JSON.stringify({ text: "```tsx\n" + source + "\n```", stopReason: "end" });
+  const code = extractCode(grok);
+  expect(code).toBe(source);
+  expect(code).not.toContain("\\n");
+  expect(checkHomepageSource(code ?? "").ok).toBe(true);
+  expect(extractCode(JSON.stringify({ type: "result", result: "```tsx\n" + source + "\n```" }))).toBe(source);
+});
+
 test("extractCode reads a schema result, and the child env drops paid API keys", () => {
   const code = extractCode(JSON.stringify({ type: "result", result: JSON.stringify({ code: PAGE }) }));
   expect(code).toContain("PersonalizedHomepage");

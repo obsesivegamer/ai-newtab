@@ -128,7 +128,7 @@ async function runLocked(
   }
 }
 
-/** Pull TSX out of a CLI's stdout: JSON `{code}`, Claude's `{result}`, or a fence. */
+/** Pull TSX out of a CLI's stdout: JSON `{code}`, Claude's `{result}`, Grok's `{text}`, or a fence. */
 export function extractCode(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
@@ -149,20 +149,33 @@ export function extractCode(raw: string): string | null {
     if (typeof value !== "object") return null;
     const obj = value as Record<string, unknown>;
     if (typeof obj.code === "string" && obj.code.includes("PersonalizedHomepage")) return obj.code;
-    for (const key of ["result", "structured_output", "output", "message"]) {
+    for (const key of ["result", "text", "structured_output", "output", "message"]) {
       const found = fromValue(obj[key], depth + 1);
       if (found) return found;
     }
     return null;
   };
-  try {
-    const parsed = fromValue(JSON.parse(trimmed), 0);
-    if (parsed) return parsed;
-  } catch {
-    /* plain text */
-  }
+  const embedded = parseEmbeddedJson(trimmed);
+  if (embedded !== null) return fromValue(embedded, 0);
   const fence = /```(?:tsx|typescript|jsx|ts)\s*([\s\S]*?)```/.exec(trimmed);
   if (fence && fence[1].includes("PersonalizedHomepage")) return fence[1].trim();
+  return null;
+}
+
+/** A JSON reply is parsed before any fence scan, so a fence inside a string is not read escaped. */
+function parseEmbeddedJson(raw: string): unknown | null {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    /* a log line may sit in front of the object */
+  }
+  for (let i = raw.lastIndexOf("{"); i >= 0; i = raw.lastIndexOf("{", i - 1)) {
+    try {
+      return JSON.parse(raw.slice(i));
+    } catch {
+      /* an earlier object */
+    }
+  }
   return null;
 }
 
