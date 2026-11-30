@@ -6,6 +6,7 @@ import {
   type HomepageModel,
   type KVStore,
 } from "@homepage/agent-core";
+import { rememberArchivePassword } from "./amber-auth";
 import { DEFAULT_ARCHIVE_URL } from "./archive";
 
 /**
@@ -111,6 +112,7 @@ export async function loadArchivePassword(): Promise<string> {
 }
 
 export async function saveArchivePassword(password: string): Promise<void> {
+  rememberArchivePassword(password);
   if (!password) {
     await browser.storage.local.remove(KEYS.archivePassword);
     return;

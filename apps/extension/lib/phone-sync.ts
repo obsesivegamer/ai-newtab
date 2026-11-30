@@ -1,6 +1,6 @@
 import { anySignal, normalizeArchiveUrl, type FeedSource } from "@homepage/agent-core";
 import { IS_WEB } from "@/lib/platform";
-import { amberFetchInit } from "./amber-auth";
+import { amberFetchInit, amberFetchInitNow } from "./amber-auth";
 import { saveSources } from "./sources";
 import { KEYS } from "./storage";
 
@@ -181,7 +181,10 @@ export async function publishSources(
           ? stampCache
           : await loadSourcesStamp();
     if (!stamp && opts.ifUpdatedAt === undefined && amberHasNoSources) stamp = "";
-    const auth = await amberFetchInit({ "Content-Type": "application/json" });
+    // Keepalive must reach fetch with no further await: iOS drops a request started after pagehide returns.
+    const auth = opts.keepalive
+      ? amberFetchInitNow({ "Content-Type": "application/json" })
+      : await amberFetchInit({ "Content-Type": "application/json" });
     const response = await fetch(`${base}/api/sources`, {
       method: "PUT",
       credentials: auth.credentials,

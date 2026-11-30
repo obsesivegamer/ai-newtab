@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { basicAuthorization, cliChildEnv, readPasswordFile } from "./today/env";
 import { extractCode } from "./today/builder";
+import { selectRecent } from "./today/gather";
 
 const ROOT = join(import.meta.dir, "..");
 const PASSWORD = "s3cret-password";
@@ -230,6 +231,26 @@ function writeInputs(dir: string, amber: Amber, password = PASSWORD, mode = 0o60
     ]),
   );
 }
+
+test("proxy feed items stay inside the same 36 hour window as a direct fetch", () => {
+  const now = Date.parse("2026-11-30T12:00:00Z");
+  const item = (id: string, publishedAt?: string) => ({
+    id,
+    title: id,
+    link: `https://www.ft.com/content/${id}`,
+    source: "Financial Times",
+    publishedAt,
+  });
+  const picked = selectRecent(
+    [
+      item("old", new Date(now - 10 * 24 * 60 * 60 * 1000).toISOString()),
+      item("new", new Date(now - 60 * 60 * 1000).toISOString()),
+      item("undated"),
+    ],
+    now,
+  );
+  expect(picked.map((entry) => entry.id)).toEqual(["new", "undated"]);
+});
 
 test("extractCode reads a schema result, and the child env drops paid API keys", () => {
   const code = extractCode(JSON.stringify({ type: "result", result: JSON.stringify({ code: PAGE }) }));

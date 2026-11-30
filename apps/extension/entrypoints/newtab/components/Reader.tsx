@@ -134,6 +134,11 @@ function fetchProblem(
     }
   }
   switch (reason) {
+    case "unauthorized":
+      return {
+        title: "Sign in to Amber.",
+        message: "This archive requires a password. Sign in, or set the archive password in Settings, then try again.",
+      };
     case "amber-down":
       return {
         title: "Amber isn’t running.",

@@ -10,19 +10,33 @@ export function basicAuthorization(user: string, password: string): string {
   return `Basic ${btoa(binary)}`;
 }
 
+/** Last Basic header read from storage. `undefined` until the first read. A keepalive push uses this and does not wait. */
+let cachedAuthorization: string | null | undefined;
+
+export function rememberArchivePassword(password: string): void {
+  cachedAuthorization = password ? basicAuthorization(AMBER_BASIC_USER, password) : null;
+}
+
+function withAuth(extra?: HeadersInit): RequestInit {
+  const headers = new Headers(extra);
+  if (cachedAuthorization && !headers.has("Authorization")) headers.set("Authorization", cachedAuthorization);
+  return { credentials: "include", headers };
+}
+
 /**
  * Cookie session when the browser has one, plus Basic when an archive password
  * is saved. No password and no cookie is the same request as before.
  */
 export async function amberFetchInit(extra?: HeadersInit): Promise<RequestInit> {
-  const headers = new Headers(extra);
   try {
-    const password = await loadArchivePassword();
-    if (password && !headers.has("Authorization")) {
-      headers.set("Authorization", basicAuthorization(AMBER_BASIC_USER, password));
-    }
+    rememberArchivePassword(await loadArchivePassword());
   } catch {
-    /* hosts without extension storage (unit tests) send no Basic header */
+    if (cachedAuthorization === undefined) cachedAuthorization = null;
   }
-  return { credentials: "include", headers };
+  return withAuth(extra);
+}
+
+/** No storage read. A `pagehide` keepalive request has to start in the same turn. */
+export function amberFetchInitNow(extra?: HeadersInit): RequestInit {
+  return withAuth(extra);
 }

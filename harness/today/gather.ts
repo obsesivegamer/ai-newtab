@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import {
   canonicalLink,
+  effectiveTime,
   fetchSourceFeeds,
   parseFeed,
   type FeedItem,
@@ -14,6 +15,20 @@ export interface SourceFileEntry {
 }
 
 const WINDOW = { sinceHours: 36, perSource: 8 };
+
+/** Same window as a direct feed fetch: dated items from the last `sinceHours`, then undated, capped. */
+export function selectRecent(items: FeedItem[], now = Date.now()): FeedItem[] {
+  const cutoff = now - WINDOW.sinceHours * 3_600_000;
+  const dated: Array<{ item: FeedItem; t: number }> = [];
+  const undated: FeedItem[] = [];
+  for (const item of items) {
+    const t = effectiveTime(item.publishedAt, now);
+    if (t === -Infinity) undated.push(item);
+    else if (t >= cutoff) dated.push({ item, t });
+  }
+  dated.sort((a, b) => b.t - a.t);
+  return [...dated.map((entry) => entry.item), ...undated].slice(0, WINDOW.perSource);
+}
 
 export function loadSourcesFile(path: string): FeedSource[] {
   let raw: unknown;
@@ -71,14 +86,15 @@ export async function gatherFeeds(
       for (const url of source.feedUrls) {
         try {
           const xml = await fetchViaProxy(url, opts.proxyBase, opts.authorization);
-          recovered.push(...parseFeed(xml, source.name).slice(0, WINDOW.perSource));
+          recovered.push(...parseFeed(xml, source.name));
         } catch (err) {
           proxyError = err instanceof Error ? err.message : String(err);
         }
       }
-      if (recovered.length > 0) {
-        opts.log(`feed: ${source.name} via Amber feed proxy (${recovered.length})`);
-        result = { name: source.name, items: recovered, done: true };
+      const recent = selectRecent(recovered);
+      if (recent.length > 0) {
+        opts.log(`feed: ${source.name} via Amber feed proxy (${recent.length})`);
+        result = { name: source.name, items: recent, done: true };
       } else if (proxyError) {
         result = { ...result, error: `${result.error ?? "unread"}; proxy ${proxyError}` };
       }

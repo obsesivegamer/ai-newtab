@@ -1,9 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
-import { AMBER_BASIC_USER, basicAuthorization } from "../apps/extension/lib/amber-auth";
+import { AMBER_BASIC_USER, amberFetchInit, basicAuthorization } from "../apps/extension/lib/amber-auth";
 import { createArchiveBridge } from "../apps/extension/lib/archive";
-import { pushHomepage } from "../apps/extension/lib/phone-sync";
+import { lookupArticle } from "../apps/extension/lib/archive-save";
+import { publishSources, pushHomepage } from "../apps/extension/lib/phone-sync";
 
 const store: Record<string, unknown> = {};
 
@@ -25,8 +26,10 @@ function installBrowser() {
   };
 }
 
+const realFetch = globalThis.fetch;
 afterEach(() => {
   delete store.archivePassword;
+  globalThis.fetch = realFetch;
 });
 
 function header(req: IncomingMessage, name: string): string | undefined {
@@ -73,5 +76,44 @@ test("homepage PUT and the library GET send Basic auth when a password is saved"
     expect(seen[0].authorization).toBeUndefined();
   } finally {
     await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+  }
+});
+
+test("a keepalive sources push starts without waiting on storage", async () => {
+  installBrowser();
+  store.archivePassword = "s3cret";
+  await amberFetchInit();
+  let fetches = 0;
+  globalThis.fetch = (async () => {
+    fetches += 1;
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  }) as unknown as typeof fetch;
+  (globalThis as unknown as { browser: { storage: { local: { get: () => Promise<unknown> } } } }).browser.storage.local.get =
+    () => new Promise(() => {});
+  const pending = publishSources(
+    "http://127.0.0.1:9",
+    [{ id: "ft", name: "FT", feedUrls: ["https://example.com/rss"], enabled: true }],
+    { keepalive: true, ifUpdatedAt: "2020-01-01T00:00:00.000Z" },
+  );
+  expect(fetches).toBe(1);
+  await pending;
+});
+
+test("lookup answers 401 as sign-in, not as Amber being down", async () => {
+  installBrowser();
+  const server = createServer((req, res) => {
+    req.resume();
+    res.writeHead(401, { "content-type": "text/plain" });
+    res.end("Authentication required.");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const port = (server.address() as AddressInfo).port;
+  try {
+    await lookupArticle(`http://127.0.0.1:${port}`, "https://www.ft.com/content/abc");
+    throw new Error("expected 401");
+  } catch (err) {
+    expect(err).toMatchObject({ reason: "unauthorized" });
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
   }
 });
