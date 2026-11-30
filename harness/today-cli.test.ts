@@ -238,6 +238,16 @@ test("the publish check does not run model code with the parent credentials", ()
   const previous = process.env.ANTHROPIC_API_KEY;
   process.env.ANTHROPIC_API_KEY = "sk-parent-secret";
   try {
+    const throwsIfCalled = checkHomepageSource(
+      [
+        'import React from "react";',
+        "export default function PersonalizedHomepage() {",
+        '  throw new Error("executed");',
+        "  return <main><h1>Today</h1></main>;",
+        "}",
+      ].join("\n"),
+    );
+    expect(throwsIfCalled.ok).toBe(true);
     const leaked = checkHomepageSource(
       [
         'import React from "react";',
@@ -292,7 +302,8 @@ test("extractCode reads a schema result, and the child env drops paid API keys",
   expect(env.OPENAI_API_KEY).toBeUndefined();
   expect(env.XAI_API_KEY).toBeUndefined();
   expect(env.AMBER_PASSWORD_FILE).toBeUndefined();
-  expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe("oauth");
+  expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+  expect(cliChildEnv({ CLAUDE_CODE_OAUTH_TOKEN: "oauth" }, { keepOAuth: true }).CLAUDE_CODE_OAUTH_TOKEN).toBe("oauth");
   const dir = scratch();
   writeFileSync(join(dir, "pw"), "secret\n", { mode: 0o600 });
   expect(readPasswordFile(join(dir, "pw"))).toBe("secret");
@@ -375,8 +386,11 @@ test("claude usage limit falls back to grok, and a bad page is not published", a
     expect(status.cli).toBe("grok");
     expect(status.dryRun).toBe(false);
     const claudeReport = JSON.parse(await Bun.file(join(dir, "claude.json")).text());
+    const grokReport = JSON.parse(await Bun.file(join(dir, "grok.json")).text());
     expect(claudeReport.anthropic).toBeNull();
     expect(claudeReport.argv).not.toContain("--bare");
+    expect(claudeReport.oauth).toBe("oauth-token");
+    expect(grokReport.oauth).toBeNull();
     expect(fallback.stderr).toContain("usage limit");
 
     const puts = amber.puts;

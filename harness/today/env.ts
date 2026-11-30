@@ -9,15 +9,18 @@ const PAID_API_KEYS = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "XAI_API_KEY"] as 
 const SECRET_PATH_KEYS = ["AMBER_PASSWORD_FILE", "AMBER_READER_PASSWORD", "AMBER_PASSWORD"] as const;
 
 /**
- * Env for a child CLI. `ANTHROPIC_API_KEY` is removed on purpose: when it is
- * set, Claude Code bills the API instead of the subscription OAuth token.
- * The OAuth token itself (`CLAUDE_CODE_OAUTH_TOKEN`) is left in place.
- * The password file path is not.
+ * Env for a child CLI. Paid API keys and the password file path are always
+ * removed. `CLAUDE_CODE_OAUTH_TOKEN` is kept only for the Claude process,
+ * which needs it for the subscription login. Grok does not receive it.
  */
-export function cliChildEnv(parent: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+export function cliChildEnv(
+  parent: NodeJS.ProcessEnv = process.env,
+  opts: { keepOAuth?: boolean } = {},
+): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...parent };
   for (const key of PAID_API_KEYS) delete env[key];
   for (const key of SECRET_PATH_KEYS) delete env[key];
+  if (!opts.keepOAuth) delete env.CLAUDE_CODE_OAUTH_TOKEN;
   return env;
 }
 

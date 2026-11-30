@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { cliChildEnv } from "./env";
 
@@ -30,12 +30,6 @@ export class CliFailure extends Error {
   }
 }
 
-function commandExists(bin: string): boolean {
-  if (bin.includes("/") || bin.includes("\\")) return existsSync(bin);
-  const found = spawnSync("sh", ["-c", 'command -v "$1"', "sh", bin], { encoding: "utf8" });
-  return found.status === 0 && found.stdout.trim().length > 0;
-}
-
 export function defaultBin(env: NodeJS.ProcessEnv, key: string, candidates: string[], fallback: string): string {
   const chosen = env[key]?.trim();
   if (chosen) return chosen;
@@ -49,10 +43,17 @@ function refuseBare(args: string[]): void {
   if (args.includes("--bare")) throw new Error("refusing to pass --bare");
 }
 
-function runCli(bin: string, args: string[], prompt: string, timeoutMs: number, env: NodeJS.ProcessEnv): Promise<string> {
+function runCli(
+  bin: string,
+  args: string[],
+  prompt: string,
+  timeoutMs: number,
+  env: NodeJS.ProcessEnv,
+  keepOAuth: boolean,
+): Promise<string> {
   refuseBare(args);
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, { env: cliChildEnv(env), stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(bin, args, { env: cliChildEnv(env, { keepOAuth }), stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     let settled = false;
@@ -118,13 +119,14 @@ async function runLocked(
   prompt: string,
   timeoutMs: number,
   env: NodeJS.ProcessEnv,
+  keepOAuth: boolean,
 ): Promise<string> {
   try {
-    return await runCli(bin, [...locked, ...optional], prompt, timeoutMs, env);
+    return await runCli(bin, [...locked, ...optional], prompt, timeoutMs, env, keepOAuth);
   } catch (err) {
     const named = optional.filter((flag) => flag.startsWith("--"));
     if (!unknownFlag(err) || !named.some((flag) => mentionsFlag(err, flag))) throw err;
-    return runCli(bin, locked, prompt, timeoutMs, env);
+    return runCli(bin, locked, prompt, timeoutMs, env, keepOAuth);
   }
 }
 
@@ -189,6 +191,13 @@ const GROK_DENIED = [
   "list_dir",
   "web_search",
   "web_fetch",
+  "task",
+  "todo_write",
+  "mcp",
+  "mcp_tool",
+  "use_mcp_tool",
+  "skill",
+  "load_skill",
 ].join(",");
 
 function cliBuilder(
@@ -198,11 +207,12 @@ function cliBuilder(
   optional: string[],
   timeoutMs: number,
   env: NodeJS.ProcessEnv,
+  keepOAuth: boolean,
 ): Builder {
   return {
     name,
     async run(prompt: string) {
-      const stdout = await runLocked(bin, locked, optional, prompt, timeoutMs, env);
+      const stdout = await runLocked(bin, locked, optional, prompt, timeoutMs, env, keepOAuth);
       const code = extractCode(stdout);
       if (!code) throw new CliFailure(`${name} produced no homepage source`, stdout, "", false, 0);
       return code;
@@ -234,6 +244,7 @@ export function createBuilders(env: NodeJS.ProcessEnv = process.env, timeoutMs =
       ["--json-schema", CODE_SCHEMA],
       timeoutMs,
       env,
+      true,
     ),
     cliBuilder(
       "grok",
@@ -242,12 +253,9 @@ export function createBuilders(env: NodeJS.ProcessEnv = process.env, timeoutMs =
       ["--output-format", "json"],
       timeoutMs,
       env,
+      false,
     ),
   ];
-  const codex = env.CODEX_BIN?.trim() || "codex";
-  if (commandExists(codex)) {
-    builders.push(cliBuilder("codex", codex, ["exec", "--sandbox", "read-only"], [], timeoutMs, env));
-  }
   return builders;
 }
 
