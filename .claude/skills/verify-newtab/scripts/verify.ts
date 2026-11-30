@@ -2026,10 +2026,11 @@ async function main() {
     await load();
     await click(".tab", "Library");
     const down = await waitFor(
-      `/Amber isn.t running/i.test(document.querySelector(".view-library .notice-title")?.textContent || "")`,
-      "'Amber isn't running' notice",
+      `/Couldn't reach your Amber library/i.test(document.querySelector(".view-library .notice-title")?.textContent || "")`,
+      "'Couldn't reach your Amber library' notice",
+      20_000,
     );
-    check("Library shows 'Amber isn't running' when the archive is unreachable", down, DEAD);
+    check("Library shows 'Couldn't reach your Amber library' when the archive is unreachable", down, DEAD);
     await shot(`07-amber-down-${theme}`);
 
     // Back to dark/light switch: reset the address for the next pass.

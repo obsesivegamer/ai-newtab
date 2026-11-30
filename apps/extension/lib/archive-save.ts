@@ -1,4 +1,5 @@
 import { anySignal, hostOf, normalizeArchiveUrl, type ArchiveArticle, type ArchiveArticleMeta } from "@homepage/agent-core";
+import { amberFetchInit } from "./amber-auth";
 import { createArchiveBridge } from "./archive";
 
 /**
@@ -45,6 +46,8 @@ export type FetchFailure =
   | "import-timeout"
   /** Amber gave up waiting for the request body (408). */
   | "upload-timeout"
+  /** Amber answered 401, or 403 that is not a cross-site refusal. */
+  | "unauthorized"
   /** Amber answered with a status no case here covers. `detail` says which. */
   | "amber-error"
   /** The import worked and the page is saved, but reading its text back failed. */
@@ -138,12 +141,15 @@ async function call(
 ): Promise<{ status: number; body: any }> {
   if (init.signal?.aborted) throw new ArticleFetchError("aborted");
   const timeout = AbortSignal.timeout(init.timeoutMs ?? REQUEST_TIMEOUT_MS);
+  const auth = await amberFetchInit(
+    init.body === undefined && init.rawBody === undefined ? undefined : { "Content-Type": "application/json" },
+  );
   let response: Response;
   try {
     response = await fetch(url, {
       method: init.method ?? "GET",
-      headers:
-        init.body === undefined && init.rawBody === undefined ? undefined : { "Content-Type": "application/json" },
+      credentials: auth.credentials,
+      headers: auth.headers,
       body: init.rawBody ?? (init.body === undefined ? undefined : JSON.stringify(init.body)),
       signal: init.signal ? anySignal([timeout, init.signal]) : timeout,
     });
@@ -168,6 +174,12 @@ const detailOf = (body: any): string | undefined =>
 /** Fold an HTTP status from lookup/save into the failure it means. */
 function failFor(status: number, body: any): ArticleFetchError {
   if (status === 400 || status === 413) return new ArticleFetchError("invalid-url", detailOf(body));
+  if (status === 401) return new ArticleFetchError("unauthorized");
+  if (status === 403) {
+    const detail = detailOf(body);
+    if (detail && /cross-site/i.test(detail)) return new ArticleFetchError("forbidden", detail);
+    return new ArticleFetchError("unauthorized", detail);
+  }
   if (status === 429) return new ArticleFetchError("busy", detailOf(body));
   // An Amber without the save API answers its catch-all for unknown /api paths with 404 or 405.
   if (status === 404 || status === 405 || status === 415) return new ArticleFetchError("no-api", detailOf(body));
@@ -322,6 +334,7 @@ export async function importPage(
   if (status === 408) throw new ArticleFetchError("upload-timeout", detail);
   // 422: Amber took the page but could not turn it into a snapshot.
   if (status === 400 || status === 422) throw new ArticleFetchError("invalid-url", detail);
+  if (status === 401) throw new ArticleFetchError("unauthorized", detail);
   if (status === 403) throw new ArticleFetchError("forbidden", detail);
   // An Amber without the import API answers its catch-all for unknown /api paths with 404 or 405.
   if (status === 404 || status === 405) throw new ArticleFetchError("no-api", detail);
@@ -344,6 +357,7 @@ export async function readArticle(base: string, id: string, signal?: AbortSignal
   if (signal?.aborted) throw new ArticleFetchError("aborted");
   const reason = result.failed[0]?.reason ?? "";
   if (/responded 404/.test(reason)) throw new ArticleFetchError("paywall-stub", undefined, id);
+  if (/responded 401|responded 403/.test(reason)) throw new ArticleFetchError("unauthorized", undefined, id);
   throw new ArticleFetchError("amber-down", reason.slice(0, 200), id);
 }
 

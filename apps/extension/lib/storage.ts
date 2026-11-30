@@ -6,6 +6,7 @@ import {
   type HomepageModel,
   type KVStore,
 } from "@homepage/agent-core";
+import { rememberArchivePassword } from "./amber-auth";
 import { DEFAULT_ARCHIVE_URL } from "./archive";
 
 /**
@@ -20,6 +21,8 @@ export const KEYS = {
   systemPrompt: "systemPrompt",
   blockedSites: "blockedSites",
   archiveUrl: "archiveUrl",
+  /** Shared Amber password (Basic user `amber`). Never logged. */
+  archivePassword: "archivePassword",
   /** The user's catalog of news sources (`FeedSource[]`); see lib/sources.ts. */
   sources: "sources",
   /** Amber's `updated_at` for the sources list as this device last saw it; sent back as `if_updated_at`. See lib/phone-sync.ts. */
@@ -100,6 +103,21 @@ export async function saveSetting<K extends "apiKey" | "systemPrompt" | "blocked
   value: Settings[K],
 ): Promise<void> {
   await browser.storage.local.set({ [KEYS[key]]: value });
+}
+
+export async function loadArchivePassword(): Promise<string> {
+  const got = await browser.storage.local.get(KEYS.archivePassword);
+  const value: unknown = got[KEYS.archivePassword];
+  return typeof value === "string" ? value : "";
+}
+
+export async function saveArchivePassword(password: string): Promise<void> {
+  rememberArchivePassword(password);
+  if (!password) {
+    await browser.storage.local.remove(KEYS.archivePassword);
+    return;
+  }
+  await browser.storage.local.set({ [KEYS.archivePassword]: password });
 }
 
 export async function loadHomepage(): Promise<Homepage | undefined> {

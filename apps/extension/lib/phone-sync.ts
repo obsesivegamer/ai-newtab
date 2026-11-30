@@ -1,5 +1,6 @@
 import { anySignal, normalizeArchiveUrl, type FeedSource } from "@homepage/agent-core";
 import { IS_WEB } from "@/lib/platform";
+import { amberFetchInit, amberFetchInitNow } from "./amber-auth";
 import { saveSources } from "./sources";
 import { KEYS } from "./storage";
 
@@ -135,9 +136,11 @@ export async function saveSourcesStamp(stamp: string | null | undefined): Promis
 }
 
 async function putJson(url: string, body: unknown): Promise<void> {
+  const auth = await amberFetchInit({ "Content-Type": "application/json" });
   const response = await fetch(url, {
     method: "PUT",
-    headers: { "Content-Type": "application/json" },
+    credentials: auth.credentials,
+    headers: auth.headers,
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
@@ -178,9 +181,14 @@ export async function publishSources(
           ? stampCache
           : await loadSourcesStamp();
     if (!stamp && opts.ifUpdatedAt === undefined && amberHasNoSources) stamp = "";
+    // Keepalive must reach fetch with no further await: iOS drops a request started after pagehide returns.
+    const auth = opts.keepalive
+      ? amberFetchInitNow({ "Content-Type": "application/json" })
+      : await amberFetchInit({ "Content-Type": "application/json" });
     const response = await fetch(`${base}/api/sources`, {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      credentials: auth.credentials,
+      headers: auth.headers,
       body: JSON.stringify({ sources: sources.map(toSource), ...(typeof stamp === "string" ? { if_updated_at: stamp } : {}) }),
       keepalive: opts.keepalive || undefined,
       signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -211,7 +219,10 @@ export async function fetchHomepage(base: string, signal?: AbortSignal): Promise
   let response: Response;
   try {
     const timeout = AbortSignal.timeout(TIMEOUT_MS);
+    const auth = await amberFetchInit();
     response = await fetch(`${base}/api/homepage`, {
+      credentials: auth.credentials,
+      headers: auth.headers,
       signal: signal ? anySignal([timeout, signal]) : timeout,
     });
   } catch (err) {
@@ -242,7 +253,10 @@ export async function fetchHomepage(base: string, signal?: AbortSignal): Promise
 export async function fetchRemoteSources(base: string, signal?: AbortSignal): Promise<RemoteSources | null> {
   try {
     const timeout = AbortSignal.timeout(TIMEOUT_MS);
+    const auth = await amberFetchInit();
     const response = await fetch(`${base}/api/sources`, {
+      credentials: auth.credentials,
+      headers: auth.headers,
       signal: signal ? anySignal([timeout, signal]) : timeout,
     });
     if (response.status === 404) amberHasNoSources = true;

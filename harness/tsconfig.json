@@ -15,5 +15,5 @@
       "@/*": ["apps/extension/*"]
     }
   },
-  "include": ["*.ts", "*.tsx"]
+  "include": ["*.ts", "*.tsx", "*.d.ts", "today/**/*.ts"]
 }

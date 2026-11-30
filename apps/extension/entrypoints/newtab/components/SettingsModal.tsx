@@ -6,6 +6,7 @@ import {
   type FeedSource,
   type HomepageModel,
 } from "@homepage/agent-core";
+import { AMBER_BASIC_USER, basicAuthorization } from "@/lib/amber-auth";
 import { DEFAULT_ARCHIVE_URL } from "@/lib/archive";
 import { REBUILD_INTERVAL_CHOICES } from "@/lib/auto-rebuild";
 import { probeFeed } from "@/lib/feeds";
@@ -18,7 +19,7 @@ import {
   saveSources,
   seedFromArchive,
 } from "@/lib/sources";
-import { loadSettings, saveSetting } from "@/lib/storage";
+import { loadArchivePassword, loadSettings, saveArchivePassword, saveSetting } from "@/lib/storage";
 
 type ArchiveCheck =
   | { state: "idle" }
@@ -26,19 +27,26 @@ type ArchiveCheck =
   | { state: "ok"; message: string }
   | { state: "error"; message: string };
 
-const AMBER_DOWN = "Amber isn't running — start it (its run script or launchd service)";
+const AMBER_DOWN = "Amber isn't reachable. Check the address, and that Amber is running";
 
 const NOT_AN_ADDRESS = "That doesn't look like a web address. Try http://127.0.0.1:8080";
 
 /** One cheap read of the archive's list endpoint, turned into a sentence a person can act on. */
-async function testArchive(base: string): Promise<ArchiveCheck> {
+async function testArchive(base: string, password: string): Promise<ArchiveCheck> {
   let response: Response;
   try {
+    const headers: Record<string, string> = {};
+    if (password) headers.Authorization = basicAuthorization(AMBER_BASIC_USER, password);
     response = await fetch(`${base}/api/snapshots?since_days=365&limit=1`, {
+      credentials: "include",
+      headers,
       signal: AbortSignal.timeout(5_000),
     });
   } catch {
     return { state: "error", message: AMBER_DOWN };
+  }
+  if (response.status === 401 || response.status === 403) {
+    return { state: "error", message: "Amber needs a password. Enter it below and test again." };
   }
   if (response.status === 404) {
     return {
@@ -106,6 +114,7 @@ export function SettingsModal({
     (draft !== initialPrompt ||
       normalizeBlockList(blockedDraft.split("\n")).join("\n") !== normalizeBlockList(blockedSites).join("\n"));
   const [archiveUrl, setArchiveUrl] = useState(DEFAULT_ARCHIVE_URL);
+  const [archivePassword, setArchivePassword] = useState("");
   const [archiveLoaded, setArchiveLoaded] = useState(false);
   const [archiveCheck, setArchiveCheck] = useState<ArchiveCheck>({ state: "idle" });
   /** Bumped whenever the field changes, a test starts, or the modal goes away; a late test result is ignored. */
@@ -147,9 +156,10 @@ export function SettingsModal({
   // Loaded here rather than threaded through App, which keeps this section self-contained.
   useEffect(() => {
     let cancelled = false;
-    void loadSettings().then((s) => {
+    void Promise.all([loadSettings(), loadArchivePassword()]).then(([s, password]) => {
       if (cancelled) return;
       setArchiveUrl(s.archiveUrl);
+      setArchivePassword(password);
       setArchiveLoaded(true);
     });
     return () => {
@@ -214,10 +224,11 @@ export function SettingsModal({
       return;
     }
     setArchiveCheck({ state: "testing" });
-    const result = await testArchive(value);
+    const result = await testArchive(value, archivePassword);
     if (request !== archiveRequest.current) return;
     if (result.state === "ok") {
       await saveSetting("archiveUrl", value);
+      await saveArchivePassword(archivePassword);
       if (request !== archiveRequest.current) return;
       setArchiveUrl(value);
     }
@@ -233,7 +244,10 @@ export function SettingsModal({
     }
     archiveRequest.current++;
     // Written before the rebuild starts, so the build reads the new address.
-    if (archiveLoaded) await saveSetting("archiveUrl", value);
+    if (archiveLoaded) {
+      await saveSetting("archiveUrl", value);
+      await saveArchivePassword(archivePassword);
+    }
     const blockedNow = normalizeBlockList(blockedDraft.split("\n"));
     if (sources && sourcesDirty) await saveSources(sources);
     // The phone/web version reads the same list from Amber. Best-effort and never awaited. Sources on
@@ -443,6 +457,23 @@ export function SettingsModal({
               }}
               placeholder={DEFAULT_ARCHIVE_URL}
               aria-describedby="archive-help"
+              spellCheck={false}
+            />
+            <label className="set-title" htmlFor="set-archive-password">
+              Archive password
+            </label>
+            <p id="archive-password-help" className="set-hint">
+              Sent as HTTP Basic when Amber asks for one. The username is amber. Leave empty if this Amber has no password.
+            </p>
+            <input
+              id="set-archive-password"
+              type="password"
+              className="field mono"
+              value={archivePassword}
+              disabled={!archiveLoaded}
+              autoComplete="current-password"
+              onChange={(e) => setArchivePassword(e.target.value)}
+              aria-describedby="archive-password-help"
               spellCheck={false}
             />
             <div className="set-test">

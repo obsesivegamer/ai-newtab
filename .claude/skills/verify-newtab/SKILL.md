@@ -106,7 +106,7 @@ Open each PNG with the Read tool and look at it. Passing assertions do not repla
 4. Metadata (source, author, minutes, dates) is quiet: smaller, muted, monospace or small caps, and clearly below the titles in weight. It must still be readable.
 5. No horizontal overflow or clipped text in the Settings modal, chips, or long titles; the modal scrolls vertically instead.
 6. Reader state: top bar is inert behind it (asserted), focus returns to the opened row on close, and the counter reads "1 of N".
-7. Amber-down: a clear "Amber isn't running" message with the address it tried and a Retry button, not a blank page or a stack trace.
+7. Amber-down: "Couldn't reach your Amber library" with the address it tried and a Retry button, not a blank page or a stack trace. The library list is tried three times before that notice.
 8. Today with no key: the "Connect your Anthropic API key" setup screen, same typography as the rest.
 9. Anything you changed looks the same in light and dark. Compare the two files side by side.
 
