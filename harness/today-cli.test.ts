@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { basicAuthorization, cliChildEnv, readPasswordFile } from "./today/env";
-import { extractCode } from "./today/builder";
+import { claudeLockedArgs, extractCode, grokLockedArgs } from "./today/builder";
 import { selectRecent } from "./today/gather";
 import { checkHomepageSource } from "./today/verify";
 
@@ -234,6 +234,30 @@ function writeInputs(dir: string, amber: Amber, password = PASSWORD, mode = 0o60
   );
 }
 
+test("claude is not asked for a JSON schema while every tool is denied", () => {
+  const args = claudeLockedArgs();
+  const deniesAll = args.some((arg, i) => arg === "--disallowedTools" && args[i + 1] === "*");
+  expect(deniesAll).toBe(true);
+  expect(args).not.toContain("--json-schema");
+});
+
+test("grok reads the prompt from a file and is not given a bare -p", () => {
+  const file = "/tmp/today-grok/prompt.txt";
+  const args = grokLockedArgs(file);
+  const at = args.indexOf("--prompt-file");
+  expect(at).toBeGreaterThanOrEqual(0);
+  expect(args[at + 1]).toBe(file);
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "-p" || args[i] === "--single") {
+      const next = args[i + 1];
+      expect(typeof next).toBe("string");
+      expect(next?.startsWith("-")).toBe(false);
+    }
+  }
+  expect(args).not.toContain("-p");
+  expect(args).not.toContain("--single");
+});
+
 test("the publish check does not run model code with the parent credentials", () => {
   const previous = process.env.ANTHROPIC_API_KEY;
   process.env.ANTHROPIC_API_KEY = "sk-parent-secret";
@@ -335,7 +359,7 @@ test("fake Amber: 401 without auth, 200 with auth, dry-run and confirmed publish
     expect(amber.puts).toBe(0);
     const report = JSON.parse(await Bun.file(join(dir, "claude.json")).text());
     expect(report.argv).toContain("--output-format");
-    expect(report.argv).toContain("--json-schema");
+    expect(report.argv).not.toContain("--json-schema");
     expect(report.argv).toContain("--tools");
     expect(report.argv).toContain("dontAsk");
     expect(report.argv).not.toContain("--bare");
@@ -391,6 +415,12 @@ test("claude usage limit falls back to grok, and a bad page is not published", a
     expect(claudeReport.argv).not.toContain("--bare");
     expect(claudeReport.oauth).toBe("oauth-token");
     expect(grokReport.oauth).toBeNull();
+    const promptAt = grokReport.argv.indexOf("--prompt-file");
+    expect(promptAt).toBeGreaterThanOrEqual(0);
+    expect(typeof grokReport.argv[promptAt + 1]).toBe("string");
+    expect(grokReport.argv).not.toContain("-p");
+    expect(grokReport.argv).not.toContain("--single");
+    expect(existsSync(grokReport.argv[promptAt + 1] as string)).toBe(false);
     expect(fallback.stderr).toContain("usage limit");
 
     const puts = amber.puts;

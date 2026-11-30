@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { cliChildEnv } from "./env";
 
 /** A subscription CLI that turns the homepage prompt into TSX source. */
@@ -7,13 +9,6 @@ export interface Builder {
   name: string;
   run(prompt: string): Promise<string>;
 }
-
-const CODE_SCHEMA = JSON.stringify({
-  type: "object",
-  additionalProperties: false,
-  required: ["code"],
-  properties: { code: { type: "string" } },
-});
 
 const STDOUT_CAP = 8_000_000;
 
@@ -50,6 +45,7 @@ function runCli(
   timeoutMs: number,
   env: NodeJS.ProcessEnv,
   keepOAuth: boolean,
+  feedStdin: boolean,
 ): Promise<string> {
   refuseBare(args);
   return new Promise((resolve, reject) => {
@@ -92,7 +88,8 @@ function runCli(
     child.stdin.on("error", () => {
       /* the process can exit before stdin finishes */
     });
-    child.stdin.end(prompt);
+    if (feedStdin) child.stdin.end(prompt);
+    else child.stdin.end();
   });
 }
 
@@ -108,8 +105,8 @@ function mentionsFlag(err: unknown, flag: string): boolean {
 }
 
 /**
- * `optional` flags (JSON schema, JSON output) may be dropped if the CLI rejects
- * them. The locked flags — no tools, dontAsk — are never removed. An unknown
+ * `optional` flags (JSON output) may be dropped if the CLI rejects them.
+ * The locked flags — no tools, dontAsk, the prompt file — are never removed. An unknown
  * lock flag fails the builder instead of retrying with tools enabled.
  */
 async function runLocked(
@@ -120,13 +117,14 @@ async function runLocked(
   timeoutMs: number,
   env: NodeJS.ProcessEnv,
   keepOAuth: boolean,
+  feedStdin: boolean,
 ): Promise<string> {
   try {
-    return await runCli(bin, [...locked, ...optional], prompt, timeoutMs, env, keepOAuth);
+    return await runCli(bin, [...locked, ...optional], prompt, timeoutMs, env, keepOAuth, feedStdin);
   } catch (err) {
     const named = optional.filter((flag) => flag.startsWith("--"));
     if (!unknownFlag(err) || !named.some((flag) => mentionsFlag(err, flag))) throw err;
-    return runCli(bin, locked, prompt, timeoutMs, env, keepOAuth);
+    return runCli(bin, locked, prompt, timeoutMs, env, keepOAuth, feedStdin);
   }
 }
 
@@ -173,16 +171,16 @@ function stripFence(text: string): string {
   return (fence ? fence[1] : text).trim();
 }
 
-/** Grok tool ids that can read, write, run, or fetch. `--tools ""` is not "none" on this CLI. */
+/**
+ * Grok tool ids that can read, write, run, or fetch. Names grok 1.0.70 does not
+ * have are omitted: it warns on each unknown id. `--tools ""` is not "none".
+ */
 const GROK_DENIED = [
   "run_terminal_cmd",
   "run_terminal_command",
   "search_replace",
   "write",
-  "write_file",
-  "create_file",
   "apply_patch",
-  "delete_file",
   "search_tool",
   "use_tool",
   "Agent",
@@ -193,29 +191,73 @@ const GROK_DENIED = [
   "web_fetch",
   "task",
   "todo_write",
-  "mcp",
-  "mcp_tool",
-  "use_mcp_tool",
   "skill",
-  "load_skill",
 ].join(",");
 
-function cliBuilder(
-  name: string,
-  bin: string,
-  locked: string[],
-  optional: string[],
-  timeoutMs: number,
-  env: NodeJS.ProcessEnv,
-  keepOAuth: boolean,
-): Builder {
+/** Claude print mode with every tool denied. No `--json-schema`: that tool is denied too. */
+export function claudeLockedArgs(): string[] {
+  return [
+    "-p",
+    "--output-format",
+    "json",
+    "--permission-mode",
+    "dontAsk",
+    "--tools",
+    "",
+    "--disallowedTools",
+    "*",
+    "--disallowedTools",
+    "mcp__*",
+    "--strict-mcp-config",
+  ];
+}
+
+/**
+ * Grok 1.0.70: `-p` is `--single <PROMPT>` and does not read stdin.
+ * `--prompt-file` is the documented file input (`grok --help` on 1.0.70).
+ */
+export function grokLockedArgs(promptFile: string): string[] {
+  return [
+    "--prompt-file",
+    promptFile,
+    "--permission-mode",
+    "dontAsk",
+    "--disallowed-tools",
+    GROK_DENIED,
+    "--disable-web-search",
+  ];
+}
+
+function codeFrom(stdout: string, name: string): string {
+  const code = extractCode(stdout);
+  if (!code) throw new CliFailure(`${name} produced no homepage source`, stdout, "", false, 0);
+  return code;
+}
+
+function claudeBuilder(bin: string, timeoutMs: number, env: NodeJS.ProcessEnv): Builder {
   return {
-    name,
+    name: "claude",
     async run(prompt: string) {
-      const stdout = await runLocked(bin, locked, optional, prompt, timeoutMs, env, keepOAuth);
-      const code = extractCode(stdout);
-      if (!code) throw new CliFailure(`${name} produced no homepage source`, stdout, "", false, 0);
-      return code;
+      const stdout = await runLocked(bin, claudeLockedArgs(), [], prompt, timeoutMs, env, true, true);
+      return codeFrom(stdout, "claude");
+    },
+  };
+}
+
+function grokBuilder(bin: string, timeoutMs: number, env: NodeJS.ProcessEnv): Builder {
+  return {
+    name: "grok",
+    async run(prompt: string) {
+      const dir = mkdtempSync(join(tmpdir(), "today-grok-"));
+      const file = join(dir, "prompt.txt");
+      try {
+        writeFileSync(file, prompt, { mode: 0o600 });
+        chmodSync(file, 0o600);
+        const stdout = await runLocked(bin, grokLockedArgs(file), ["--output-format", "json"], "", timeoutMs, env, false, false);
+        return codeFrom(stdout, "grok");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     },
   };
 }
@@ -223,39 +265,7 @@ function cliBuilder(
 export function createBuilders(env: NodeJS.ProcessEnv = process.env, timeoutMs = 8 * 60_000): Builder[] {
   const claude = defaultBin(env, "CLAUDE_BIN", ["/home/jerem/.local/bin/claude"], "claude");
   const grok = defaultBin(env, "GROK_BIN", ["/home/jerem/.grok/bin/grok"], "grok");
-  const builders: Builder[] = [
-    cliBuilder(
-      "claude",
-      claude,
-      [
-        "-p",
-        "--output-format",
-        "json",
-        "--permission-mode",
-        "dontAsk",
-        "--tools",
-        "",
-        "--disallowedTools",
-        "*",
-        "--disallowedTools",
-        "mcp__*",
-        "--strict-mcp-config",
-      ],
-      ["--json-schema", CODE_SCHEMA],
-      timeoutMs,
-      env,
-      true,
-    ),
-    cliBuilder(
-      "grok",
-      grok,
-      ["-p", "--permission-mode", "dontAsk", "--disallowed-tools", GROK_DENIED, "--disable-web-search"],
-      ["--output-format", "json"],
-      timeoutMs,
-      env,
-      false,
-    ),
-  ];
+  const builders: Builder[] = [claudeBuilder(claude, timeoutMs, env), grokBuilder(grok, timeoutMs, env)];
   return builders;
 }
 
