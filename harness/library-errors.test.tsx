@@ -143,7 +143,8 @@ test("network failure, 401 and 404 are different notices", async () => {
     expect(kind.kind).toBe("unauthorized");
     const text = await renderLibrary({ status: "error", ...kind });
     console.log("LIBRARY 401 →", text.replace(/\s+/g, " ").slice(0, 180));
-    expect(text).toContain("Sign in to Amber.");
+    expect(text).toContain("Amber needs a password.");
+    expect(text).not.toMatch(/sign in|login/i);
     expect(text).not.toMatch(/isn't reachable|isn't running|launchd/i);
   } finally {
     await denied.close();

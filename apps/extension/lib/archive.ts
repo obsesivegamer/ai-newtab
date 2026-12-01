@@ -7,7 +7,34 @@ import {
 } from "@homepage/agent-core";
 import { amberFetchInit } from "./amber-auth";
 
-export const DEFAULT_ARCHIVE_URL = "http://127.0.0.1:8080";
+/** Amber on Dell-PLX, served over the tailnet. The Mac app on port 8080 is retired. */
+export const DEFAULT_ARCHIVE_URL = "https://dell-plx-reader.tailf9612a.ts.net";
+
+const RETIRED_LOOPBACK = new Set(["127.0.0.1", "localhost", "::1"]);
+
+/**
+ * A missing address becomes the Dell reader. A stored Mac archive
+ * (`http://127.0.0.1:8080` or `localhost:8080`) is rewritten to it.
+ * An empty string stays off. Any other address is kept.
+ */
+export function migrateArchiveUrl(stored: unknown): string {
+  if (typeof stored !== "string") return DEFAULT_ARCHIVE_URL;
+  const trimmed = stored.trim();
+  if (trimmed === "") return "";
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+  let url: URL;
+  try {
+    url = new URL(withScheme);
+  } catch {
+    return trimmed;
+  }
+  const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const path = url.pathname.replace(/\/+$/, "");
+  if (url.port === "8080" && path === "" && !url.search && !url.hash && RETIRED_LOOPBACK.has(host)) {
+    return DEFAULT_ARCHIVE_URL;
+  }
+  return trimmed;
+}
 
 const LIST_TIMEOUT_MS = 10_000;
 const TEXT_TIMEOUT_MS = 20_000;

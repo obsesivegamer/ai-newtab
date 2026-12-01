@@ -33,6 +33,8 @@ export type HomepageFetch =
   | { status: "empty" }
   /** An Amber that does not have this endpoint (404 on the route itself). */
   | { status: "unsupported" }
+  /** The reader refused the request. The page asks for the username and password. */
+  | { status: "unauthorized" }
   | { status: "error"; message: string };
 
 export interface RemoteSources {
@@ -235,6 +237,7 @@ export async function fetchHomepage(base: string, signal?: AbortSignal): Promise
   } catch {
     /* an error page or an empty body */
   }
+  if (response.status === 401 || response.status === 403) return { status: "unauthorized" };
   if (response.status === 404) {
     // Amber answers a stored-nothing 404 with a JSON detail; a bare/HTML 404 is an Amber without the route.
     const detail = (body as { detail?: unknown } | null)?.detail;

@@ -28,7 +28,7 @@ const NETWORK_CODES = new Set([
 ]);
 
 /**
- * An HTTP status is never "couldn't reach". 401/403 ask for a sign-in. 404 means
+ * An HTTP status is never "couldn't reach". 401/403 need the archive password. 404 means
  * this server has no library route. Anything that never produced a status (the
  * request never arrived, a timeout, an abort) is a reachability failure.
  */
@@ -75,10 +75,10 @@ export function libraryErrorCopy(
       };
     case "unauthorized":
       return {
-        title: "Sign in to Amber.",
+        title: "Amber needs a password.",
         body: isWeb
           ? "This archive requires a password. Sign in, then try again."
-          : "This archive requires a password. Set it in Settings (the username is amber), then try again.",
+          : "Enter the username and password in Settings, then try again.",
         action: isWeb ? "Sign in" : "Open settings",
       };
     case "no-api":

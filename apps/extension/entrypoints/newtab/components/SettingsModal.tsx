@@ -19,7 +19,14 @@ import {
   saveSources,
   seedFromArchive,
 } from "@/lib/sources";
-import { loadArchivePassword, loadSettings, saveArchivePassword, saveSetting } from "@/lib/storage";
+import {
+  loadArchivePassword,
+  loadArchiveUsername,
+  loadSettings,
+  saveArchivePassword,
+  saveArchiveUsername,
+  saveSetting,
+} from "@/lib/storage";
 
 type ArchiveCheck =
   | { state: "idle" }
@@ -29,14 +36,14 @@ type ArchiveCheck =
 
 const AMBER_DOWN = "Amber isn't reachable. Check the address, and that Amber is running";
 
-const NOT_AN_ADDRESS = "That doesn't look like a web address. Try http://127.0.0.1:8080";
+const NOT_AN_ADDRESS = `That doesn't look like a web address. Try ${DEFAULT_ARCHIVE_URL}`;
 
 /** One cheap read of the archive's list endpoint, turned into a sentence a person can act on. */
-async function testArchive(base: string, password: string): Promise<ArchiveCheck> {
+async function testArchive(base: string, username: string, password: string): Promise<ArchiveCheck> {
   let response: Response;
   try {
     const headers: Record<string, string> = {};
-    if (password) headers.Authorization = basicAuthorization(AMBER_BASIC_USER, password);
+    if (password) headers.Authorization = basicAuthorization(username.trim() || AMBER_BASIC_USER, password);
     response = await fetch(`${base}/api/snapshots?since_days=365&limit=1`, {
       credentials: "include",
       headers,
@@ -46,7 +53,10 @@ async function testArchive(base: string, password: string): Promise<ArchiveCheck
     return { state: "error", message: AMBER_DOWN };
   }
   if (response.status === 401 || response.status === 403) {
-    return { state: "error", message: "Amber needs a password. Enter it below and test again." };
+    return {
+      state: "error",
+      message: "Amber did not accept that username and password. Check them and test again.",
+    };
   }
   if (response.status === 404) {
     return {
@@ -82,7 +92,7 @@ export function SettingsModal({
   model,
   onChangeModel,
   autoRebuild,
-  onToggleAutoRebuild,
+  onToggleAutoRebuild: _onToggleAutoRebuild,
   intervalHours,
   onChangeInterval,
   onClose,
@@ -100,7 +110,7 @@ export function SettingsModal({
   onChangeInterval: (next: number) => void;
   onClose: () => void;
   onSave: (prompt: string, blockedSites: string[], rebuild: boolean) => void;
-  /** False without an API key: there is nothing to rebuild with, so only "Save" is offered. */
+  /** Unused. The extension does not rebuild. */
   canRebuild?: boolean;
   /** A Save found Amber holding a newer sources list (edited on the phone) and took it as the list. */
   onSourcesAdopted?: () => void;
@@ -114,6 +124,7 @@ export function SettingsModal({
     (draft !== initialPrompt ||
       normalizeBlockList(blockedDraft.split("\n")).join("\n") !== normalizeBlockList(blockedSites).join("\n"));
   const [archiveUrl, setArchiveUrl] = useState(DEFAULT_ARCHIVE_URL);
+  const [archiveUsername, setArchiveUsername] = useState(AMBER_BASIC_USER);
   const [archivePassword, setArchivePassword] = useState("");
   const [archiveLoaded, setArchiveLoaded] = useState(false);
   const [archiveCheck, setArchiveCheck] = useState<ArchiveCheck>({ state: "idle" });
@@ -156,9 +167,10 @@ export function SettingsModal({
   // Loaded here rather than threaded through App, which keeps this section self-contained.
   useEffect(() => {
     let cancelled = false;
-    void Promise.all([loadSettings(), loadArchivePassword()]).then(([s, password]) => {
+    void Promise.all([loadSettings(), loadArchiveUsername(), loadArchivePassword()]).then(([s, username, password]) => {
       if (cancelled) return;
       setArchiveUrl(s.archiveUrl);
+      setArchiveUsername(username);
       setArchivePassword(password);
       setArchiveLoaded(true);
     });
@@ -224,10 +236,11 @@ export function SettingsModal({
       return;
     }
     setArchiveCheck({ state: "testing" });
-    const result = await testArchive(value, archivePassword);
+    const result = await testArchive(value, archiveUsername, archivePassword);
     if (request !== archiveRequest.current) return;
     if (result.state === "ok") {
       await saveSetting("archiveUrl", value);
+      await saveArchiveUsername(archiveUsername);
       await saveArchivePassword(archivePassword);
       if (request !== archiveRequest.current) return;
       setArchiveUrl(value);
@@ -246,6 +259,7 @@ export function SettingsModal({
     // Written before the rebuild starts, so the build reads the new address.
     if (archiveLoaded) {
       await saveSetting("archiveUrl", value);
+      await saveArchiveUsername(archiveUsername);
       await saveArchivePassword(archivePassword);
     }
     const blockedNow = normalizeBlockList(blockedDraft.split("\n"));
@@ -404,14 +418,9 @@ export function SettingsModal({
 
           <section className="set">
             <h3 className="set-title">Rebuild schedule</h3>
-            <label className="set-row">
+            <label className="set-row off">
               <span>Rebuild automatically</span>
-              <input
-                type="checkbox"
-                className="switch"
-                checked={autoRebuild}
-                onChange={(e) => onToggleAutoRebuild(e.target.checked)}
-              />
+              <input type="checkbox" className="switch" checked={autoRebuild} disabled readOnly />
             </label>
             <label className={`set-row${autoRebuild ? "" : " off"}`}>
               <span>Every</span>
@@ -431,8 +440,7 @@ export function SettingsModal({
               </span>
             </label>
             <p className="set-hint after">
-              When on, the extension rebuilds in the background once your homepage is this old, so
-              your next tab shows a fresh one (uses your API key).
+              Dell builds Today at 5:30 AM. This extension does not rebuild and does not use an API key.
             </p>
           </section>
 
@@ -441,7 +449,7 @@ export function SettingsModal({
               Article archive (Amber)
             </label>
             <p id="archive-help" className="set-hint">
-              Where your saved articles live. Leave empty to build from browsing history only.
+              Where your saved articles live. Leave empty to turn the archive off.
               Saved when a test succeeds or you click Save.
             </p>
             <input
@@ -459,11 +467,29 @@ export function SettingsModal({
               aria-describedby="archive-help"
               spellCheck={false}
             />
+            <label className="set-title" htmlFor="set-archive-username">
+              Archive username
+            </label>
+            <p id="archive-username-help" className="set-hint">
+              Optional. Amber’s reader user is amber. Stored in this browser only.
+            </p>
+            <input
+              id="set-archive-username"
+              type="text"
+              className="field mono"
+              value={archiveUsername}
+              disabled={!archiveLoaded}
+              autoComplete="username"
+              onChange={(e) => setArchiveUsername(e.target.value)}
+              aria-describedby="archive-username-help"
+              spellCheck={false}
+            />
             <label className="set-title" htmlFor="set-archive-password">
               Archive password
             </label>
             <p id="archive-password-help" className="set-hint">
-              Sent as HTTP Basic when Amber asks for one. The username is amber. Leave empty if this Amber has no password.
+              Optional. A masked field, stored in this browser only, and sent as Authorization: Basic.
+              Leave it empty if this Amber has no password.
             </p>
             <input
               id="set-archive-password"

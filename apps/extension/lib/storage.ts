@@ -6,8 +6,8 @@ import {
   type HomepageModel,
   type KVStore,
 } from "@homepage/agent-core";
-import { rememberArchivePassword } from "./amber-auth";
-import { DEFAULT_ARCHIVE_URL } from "./archive";
+import { AMBER_BASIC_USER, rememberArchiveCredentials } from "./amber-auth";
+import { DEFAULT_ARCHIVE_URL, migrateArchiveUrl } from "./archive";
 
 /**
  * Everything the extension persists, in one place. All of it lives in
@@ -21,7 +21,9 @@ export const KEYS = {
   systemPrompt: "systemPrompt",
   blockedSites: "blockedSites",
   archiveUrl: "archiveUrl",
-  /** Shared Amber password (Basic user `amber`). Never logged. */
+  /** Basic username. Defaults to `amber` when unset. Never logged. */
+  archiveUsername: "archiveUsername",
+  /** Shared Amber password. Stored only in chrome.storage.local. Never logged. */
   archivePassword: "archivePassword",
   /** The user's catalog of news sources (`FeedSource[]`); see lib/sources.ts. */
   sources: "sources",
@@ -56,7 +58,7 @@ export interface Settings {
   /** Base URL of the Amber archive. Empty string turns the archive off. */
   archiveUrl: string;
   model: HomepageModel;
-  /** Unset means on — auto-rebuild is opt-out. */
+  /** Always off. Dell builds Today; this extension does not call an API. */
   autoRebuild: boolean;
   rebuildIntervalHours: number | null;
 }
@@ -86,14 +88,21 @@ export async function loadSettings(): Promise<Settings> {
     KEYS.rebuildIntervalHours,
   ]);
   const model = s[KEYS.model] as string | undefined;
+  const archiveUrl = migrateArchiveUrl(s[KEYS.archiveUrl]);
+  const patch: Record<string, unknown> = {};
+  if (typeof s[KEYS.archiveUrl] === "string" && archiveUrl !== s[KEYS.archiveUrl]) {
+    patch[KEYS.archiveUrl] = archiveUrl;
+  }
+  if (s[KEYS.autoRebuild] !== false) patch[KEYS.autoRebuild] = false;
+  if (Object.keys(patch).length > 0) void browser.storage.local.set(patch);
   return {
     apiKey: (s[KEYS.apiKey] as string | undefined) ?? null,
     systemPrompt: (s[KEYS.systemPrompt] as string | undefined) ?? "",
     blockedSites: (s[KEYS.blockedSites] as string[] | undefined) ?? [...DEFAULT_BLOCKED_SITES],
-    archiveUrl: (s[KEYS.archiveUrl] as string | undefined) ?? DEFAULT_ARCHIVE_URL,
+    archiveUrl,
     // Fall back if a stored model is no longer offered.
     model: MODEL_CHOICES.find((m) => m.id === model)?.id ?? DEFAULT_MODEL,
-    autoRebuild: s[KEYS.autoRebuild] !== false,
+    autoRebuild: false,
     rebuildIntervalHours: (s[KEYS.rebuildIntervalHours] as number | undefined) ?? null,
   };
 }
@@ -105,6 +114,18 @@ export async function saveSetting<K extends "apiKey" | "systemPrompt" | "blocked
   await browser.storage.local.set({ [KEYS[key]]: value });
 }
 
+export async function loadArchiveUsername(): Promise<string> {
+  const got = await browser.storage.local.get(KEYS.archiveUsername);
+  const value: unknown = got[KEYS.archiveUsername];
+  return typeof value === "string" && value.trim() ? value.trim() : AMBER_BASIC_USER;
+}
+
+export async function saveArchiveUsername(username: string): Promise<void> {
+  const value = username.trim() || AMBER_BASIC_USER;
+  rememberArchiveCredentials(value, await loadArchivePassword());
+  await browser.storage.local.set({ [KEYS.archiveUsername]: value });
+}
+
 export async function loadArchivePassword(): Promise<string> {
   const got = await browser.storage.local.get(KEYS.archivePassword);
   const value: unknown = got[KEYS.archivePassword];
@@ -112,7 +133,7 @@ export async function loadArchivePassword(): Promise<string> {
 }
 
 export async function saveArchivePassword(password: string): Promise<void> {
-  rememberArchivePassword(password);
+  rememberArchiveCredentials(await loadArchiveUsername(), password);
   if (!password) {
     await browser.storage.local.remove(KEYS.archivePassword);
     return;

@@ -14,7 +14,9 @@ export default defineConfig({
       "alarms", //        heartbeat: scheduled rebuilds + reattach after a worker kill
       "notifications", // surface a failed headless rebuild when no tab is open
     ],
-    // Needed to scrape arbitrary pages; also exempts api.anthropic.com from CORS.
-    host_permissions: ["<all_urls>"],
+    // <all_urls> already covers the Dell reader. The tailnet origin is listed so it
+    // is visible in the manifest. An extension page with host permission is not
+    // subject to CORS, so Authorization is not a preflight the server can block.
+    host_permissions: ["<all_urls>", "https://*.ts.net/*"],
   },
 });
