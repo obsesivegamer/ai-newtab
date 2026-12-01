@@ -68,11 +68,11 @@ readable, paywall-free copy of each article on your Mac.
   subscriber ids, hidden form fields); it is stored in your local archive, so treat
   the archive as private. If the extension is reloaded mid-capture, the background
   window can be left open; just close it.
-- **Amber has to be running.** The extension talks to Amber's local JSON API at
-  `http://127.0.0.1:8080` (change it in **Settings → Article archive (Amber)**;
-  leave it empty to turn the archive off). If Amber is stopped, the Library says
-  so and builds fall back to browsing history only.
-- **Permalinks only work while Amber runs on this Mac.**
+- **Amber lives on the Dell reader.** The extension talks to
+  `https://dell-plx-reader.tailf9612a.ts.net` (change it in **Settings → Article archive (Amber)**;
+  leave it empty to turn the archive off). Library and Today send the username and password
+  from Settings. A stored `http://127.0.0.1:8080` or `localhost:8080` is rewritten to the Dell reader.
+- **Permalinks work while that reader is reachable.**
 
 Start Amber the way its own README describes: its run script from `<your Amber
 checkout>`, or its launchd service if you installed one.
@@ -160,11 +160,12 @@ addresses (localhost, private IPs, `.local` and `.internal` hosts) are always bl
 **Sources.** The publications Latest and Today read. Switch a source off, add a feed address (it is checked first: it must be a feed, or a page that links to one), or re-seed from your archive. Changes are saved with **Save**.
 
 **Article archive (Amber).** The address of your Amber server, default
-`http://127.0.0.1:8080`. **Test connection** reads Amber's article list and tells
-you how many readable articles it found, or that Amber isn't running. The address
-is saved when the test succeeds or when you click **Save & rebuild**; Cancel
+`https://dell-plx-reader.tailf9612a.ts.net`. **Test connection** reads Amber's article list and tells
+you how many readable articles it found, or that it could not be reached. The username and password
+are optional, stored only in this browser, and sent as `Authorization: Basic`. The address
+is saved when the test succeeds or when you click **Save**; Cancel
 discards edits. A missing `http://` is added for you. Leave the
-box empty to build from browsing history only. The blocked-sites list above also
+box empty to turn the archive off. The blocked-sites list above also
 applies to archived articles, matched on the publisher's address.
 
 **Model.** Choose which Claude model writes your page:

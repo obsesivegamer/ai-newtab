@@ -27,21 +27,7 @@ export interface AutoRebuildInput {
   now: Date;
 }
 
-/**
- * Conservative by design:
- * - Never fires before the first manual build, so nothing spends on the API
- *   before the user has engaged.
- * - Won't retry a failed or cancelled auto-build until another full interval
- *   has passed, so it can't loop. The user can always rebuild by hand.
- */
-export function shouldAutoRebuild(input: AutoRebuildInput): boolean {
-  const { enabled, hasApiKey, isRunning, lastBuildTimestamp, lastAutoAttemptTimestamp, intervalMs, now } =
-    input;
-
-  if (!enabled || !hasApiKey || isRunning || !lastBuildTimestamp) return false;
-
-  const age = (iso: string) => now.getTime() - new Date(iso).getTime();
-  if (age(lastBuildTimestamp) < intervalMs) return false;
-  if (lastAutoAttemptTimestamp && age(lastAutoAttemptTimestamp) < intervalMs) return false;
-  return true;
+/** Dell publishes Today. This extension does not start a build, with or without an API key. */
+export function shouldAutoRebuild(_input: AutoRebuildInput): boolean {
+  return false;
 }

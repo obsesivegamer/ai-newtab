@@ -388,11 +388,17 @@ async function main() {
   await page.send("Runtime.enable");
   await page.send("Page.enable");
   await page.send("Log.enable");
-  // A fresh profile defaults archiveUrl to the live Amber on :8080. This script never talks
-  // to it: block it before the first page load, until archiveUrl points at the check instance.
+  // A fresh profile defaults archiveUrl to the Dell reader, and older profiles still
+  // have the retired Mac archive. Block both before the first page load, until
+  // archiveUrl points at the check instance.
   await page.send("Network.enable");
   await page.send("Network.setBlockedURLs", {
-    urls: ["http://127.0.0.1:8080/*", "http://localhost:8080/*", "http://[::1]:8080/*"],
+    urls: [
+      "http://127.0.0.1:8080/*",
+      "http://localhost:8080/*",
+      "http://[::1]:8080/*",
+      "https://dell-plx-reader.tailf9612a.ts.net/*",
+    ],
   });
   await page.send("Emulation.setDeviceMetricsOverride", {
     width: 1280,
@@ -584,6 +590,19 @@ async function main() {
     await waitFor(`document.querySelector(".shell")`, "app mount");
   }
   const setStorage = (o: object) => page.evaluate(`chrome.storage.local.set(${JSON.stringify(o)})`);
+  const publishToday = async (code: string) => {
+    const timestamp = new Date().toISOString();
+    await setStorage({ homepageData: { code, timestamp } });
+    try {
+      await fetch(`${AMBER}/api/homepage`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ code, timestamp }),
+      });
+    } catch {
+      /* Today also shows homepageData when the archive has no page. */
+    }
+  };
   const rowCount = () => page.evaluate<number>(`document.querySelectorAll(".view-library .row").length`);
   const libraryReady = (ms = 15_000) =>
     waitFor(
@@ -2012,11 +2031,11 @@ async function main() {
     phase = `${theme}:today`;
     await click(".tab", "Today");
     const gate = await waitFor(
-      `/Connect your Anthropic API key/i.test(document.body.innerText)`,
-      "API-key screen",
-      6000,
+      `!/Connect your Anthropic API key/i.test(document.body.innerText) && (!!document.querySelector(".today-frame, .gate") && /Today|No Today page yet|Amber needs a password|Couldn't reach Amber/i.test(document.body.innerText))`,
+      "Today from the archive",
+      15000,
     );
-    check("Today shows the API-key screen on a fresh profile", gate);
+    check("Today loads from the archive and does not ask for an API key", gate);
     await shot(`06-today-empty-${theme}`);
     await click(".tab", "Library");
 
@@ -2323,7 +2342,7 @@ export default function App() {
     window.parent.postMessage({ type: "homepage:open-article", id: ${JSON.stringify(archivedFixture.id)} }, "*");
   }}>open</button>;
 }`;
-        await setStorage({ homepageData: { code: articleCode, timestamp: new Date().toISOString() } });
+        await publishToday(articleCode);
         await load();
         await click(".tab", "Today");
         const up = await waitFor(`document.querySelector(".today-frame iframe")`, "Today iframe", 20_000);
@@ -2360,7 +2379,7 @@ export default function App() {
     window.parent.postMessage({ type: "homepage:open-url", url: ${JSON.stringify(lockedUrl)} }, "*");
   }}>open</button>;
 }`;
-        await setStorage({ homepageData: { code: addressCode, timestamp: new Date().toISOString() } });
+        await publishToday(addressCode);
         await load();
         await click(".tab", "Today");
         const addrFrame = await waitFor(`document.querySelector(".today-frame iframe")`, "Today iframe", 20_000);

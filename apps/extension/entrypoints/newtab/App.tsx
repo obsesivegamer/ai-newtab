@@ -6,23 +6,18 @@ import {
   type HomepageModel,
 } from "@homepage/agent-core";
 import { DEFAULT_REBUILD_INTERVAL_HOURS } from "@/lib/auto-rebuild";
-import { BUILD_STEPS } from "@/lib/protocol";
-import { KEYS, extensionStore, loadHomepage, loadSettings, saveSetting } from "@/lib/storage";
-import { toRenderable } from "@/lib/transpile";
-import { ApiKeySetup } from "./components/ApiKeySetup";
-import { BuildProgress } from "./components/BuildProgress";
-import { HomepagePreview } from "./components/HomepagePreview";
+import { loadSettings, saveSetting } from "@/lib/storage";
 import { SettingsModal } from "./components/SettingsModal";
 import { Latest } from "./components/Latest";
 import { Library } from "./components/Library";
 import { Reader } from "./components/Reader";
+import { RemoteToday } from "./components/RemoteToday";
 import { SyncNote } from "./components/SyncNote";
 import { ThemeToggle } from "./components/ThemeToggle";
 import { ViewTabs, type View } from "./components/ViewTabs";
 import { entryFromArchive, articleKey, latestRowId, type ReaderEntry } from "./readerEntry";
 import { useTheme } from "./uiPrefs";
 import { useArchiveList } from "./useArchiveList";
-import { useHomepageBuild } from "./useHomepageBuild";
 import { useHomepageOpen } from "./useHomepageOpen";
 
 /** Where the reader was opened from, which decides its back label and where focus returns. */
@@ -30,22 +25,12 @@ type ReaderOrigin = "latest" | "library" | "today";
 const BACK_LABEL: Record<ReaderOrigin, string> = { latest: "Latest", library: "Library", today: "Today" };
 
 export default function App() {
-  const [loading, setLoading] = useState(true);
-  const [apiKey, setApiKey] = useState<string | null>(null);
   const [systemPrompt, setSystemPrompt] = useState("");
   const [blockedSites, setBlockedSites] = useState<string[]>(DEFAULT_BLOCKED_SITES);
   const [model, setModel] = useState<HomepageModel>(DEFAULT_MODEL);
-  const [autoRebuild, setAutoRebuild] = useState(true);
+  const [autoRebuild, setAutoRebuild] = useState(false);
   const [intervalHours, setIntervalHours] = useState(DEFAULT_REBUILD_INTERVAL_HOURS);
-  /** Transpiled homepage, ready for Sandpack. */
-  const [renderedCode, setRenderedCode] = useState<string | null>(null);
-  /** A session left mid-flight, offered as "Resume interrupted build". */
-  const [resumable, setResumable] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
-  /** Expand the full progress view over an existing homepage. */
-  const [viewProgress, setViewProgress] = useState(false);
-  /** The error the user dismissed, so a stale banner doesn't linger. */
-  const [dismissedError, setDismissedError] = useState<string | null>(null);
 
   const { theme, toggle: toggleTheme } = useTheme();
   const [view, setView] = useState<View>("latest");
@@ -76,36 +61,15 @@ export default function App() {
     if (view === "today") setTodayMounted(true);
   }, [view]);
 
-  const { state, build, cancel } = useHomepageBuild((code) => setRenderedCode(toRenderable(code)));
-
-  // Once a build finishes, drop back to the homepage view.
   useEffect(() => {
-    if (!state.running) setViewProgress(false);
-  }, [state.running]);
-
-  // Scheduled rebuilds are driven by the worker's alarm, not by opening a tab;
-  // useHomepageBuild surfaces any build already in flight.
-  useEffect(() => {
-    (async () => {
-      try {
-        const [settings, homepage, activeSession] = await Promise.all([
-          loadSettings(),
-          loadHomepage(),
-          extensionStore.get<string>(KEYS.activeSessionId),
-        ]);
-        setApiKey(settings.apiKey);
-        setArchiveUrl(settings.archiveUrl);
-        setSystemPrompt(settings.systemPrompt);
-        setBlockedSites(settings.blockedSites);
-        setModel(settings.model);
-        setAutoRebuild(settings.autoRebuild);
-        setIntervalHours(settings.rebuildIntervalHours ?? DEFAULT_REBUILD_INTERVAL_HOURS);
-        setResumable(activeSession ?? null);
-        if (homepage?.code) setRenderedCode(toRenderable(homepage.code));
-      } finally {
-        setLoading(false);
-      }
-    })();
+    void loadSettings().then((settings) => {
+      setArchiveUrl(settings.archiveUrl);
+      setSystemPrompt(settings.systemPrompt);
+      setBlockedSites(settings.blockedSites);
+      setModel(settings.model);
+      setAutoRebuild(settings.autoRebuild);
+      setIntervalHours(settings.rebuildIntervalHours ?? DEFAULT_REBUILD_INTERVAL_HOURS);
+    });
   }, []);
 
   // The settings modal may have changed the archive address.
@@ -190,26 +154,12 @@ export default function App() {
     if (id) document.getElementById(id)?.focus({ preventScroll: true });
   }, [readerOpen]);
 
-  const saveKey = useCallback(async (key: string) => {
-    await saveSetting("apiKey", key);
-    setApiKey(key);
+  const savePrompt = useCallback(async (prompt: string, sites: string[], _rebuild: boolean) => {
+    await Promise.all([saveSetting("systemPrompt", prompt), saveSetting("blockedSites", sites)]);
+    setBlockedSites(sites);
+    setSystemPrompt(prompt);
+    setShowSettings(false);
   }, []);
-
-  const savePrompt = useCallback(
-    async (prompt: string, sites: string[], rebuild: boolean) => {
-      await Promise.all([saveSetting("systemPrompt", prompt), saveSetting("blockedSites", sites)]);
-      setBlockedSites(sites);
-      setSystemPrompt(prompt);
-      setShowSettings(false);
-      // Only an explicit "Save & rebuild" starts a (paid) build; saving sources or the
-      // archive address, or changing nothing the model reads, never does.
-      if (rebuild && apiKey) {
-        setRenderedCode(null);
-        build();
-      }
-    },
-    [build, apiKey],
-  );
 
   // These persist immediately; the worker reads them on its next heartbeat or build.
   const changeModel = useCallback(async (next: HomepageModel) => {
@@ -225,83 +175,6 @@ export default function App() {
     await saveSetting("rebuildIntervalHours", next);
   }, []);
 
-  const showError = state.error && dismissedError !== state.error;
-  const todayBuilding = state.running;
-
-  // --- the "Today" view: the model-built homepage, unchanged in behaviour ----
-  const renderToday = () => {
-    if (loading) return <div className="pane-msg">Loading…</div>;
-    if (!apiKey) return <ApiKeySetup onSave={saveKey} />;
-
-    // With no homepage to fall back to, a running build takes over the pane.
-    if (state.running && (!renderedCode || viewProgress)) {
-      return (
-        <BuildProgress
-          state={state}
-          onCancel={cancel}
-          onBack={renderedCode ? () => setViewProgress(false) : undefined}
-        />
-      );
-    }
-
-    if (!renderedCode) {
-      return (
-        <div className="gate">
-          <div className="meta gate-eyebrow">Today</div>
-          <h1 className="gate-title">Build your homepage</h1>
-          <p className="gate-body">
-            The agent reads your browsing history and your archive, opens the pages you actually
-            follow, and writes a homepage from what it finds today.
-          </p>
-          {state.error && (
-            <div className="banner error" role="alert">
-              <b>Build failed.</b> {state.error}
-            </div>
-          )}
-          <div className="gate-actions">
-            <button className="solid-btn" onClick={() => build()}>
-              Build today&apos;s homepage
-            </button>
-            {resumable && (
-              <button className="ghost-btn" onClick={() => build({ resume: true })}>
-                Resume interrupted build
-              </button>
-            )}
-          </div>
-        </div>
-      );
-    }
-
-    return (
-      <>
-        {showError && (
-          <div className="banner error banner-row" role="alert">
-            <span>
-              <b>Build failed.</b> {state.error}
-            </span>
-            <button className="ghost-btn small" onClick={() => build()}>
-              Retry
-            </button>
-            <button
-              className="icon-btn"
-              onClick={() => setDismissedError(state.error)}
-              title="Dismiss"
-              aria-label="Dismiss"
-            >
-              ✕
-            </button>
-          </div>
-        )}
-        <div className="today-frame">
-          <HomepagePreview code={renderedCode} />
-        </div>
-      </>
-    );
-  };
-
-  const showRebuild = view === "today" && !loading && !!apiKey && !!renderedCode;
-  const showTodayError = !!showError;
-
   return (
     <div className="shell">
       <div className="shell-content" aria-hidden={readerOpen || undefined} inert={readerOpen || undefined}>
@@ -309,51 +182,15 @@ export default function App() {
           <ViewTabs
             view={view}
             onChange={setView}
-            todayBusy={todayBuilding}
-            todayError={showTodayError}
+            todayBusy={false}
+            todayError={false}
           />
           <span className="bar-spacer" />
-          {showRebuild &&
-            (state.running ? (
-              // A build is running in the background (from here, another tab, or the
-              // scheduled rebuild). Let the user watch it without losing this page.
-              <button
-                className="ghost-btn small building"
-                onClick={() => setViewProgress(true)}
-                title="View build progress"
-              >
-                <span className="pulse-dot" />
-                Building… {Math.min(state.stepIndex + 1, BUILD_STEPS.length)}/{BUILD_STEPS.length}
-              </button>
-            ) : (
-              <button className="ghost-btn small" onClick={() => build()} title="Rebuild now">
-                Rebuild
-              </button>
-            ))}
           <button className="ghost-btn small" onClick={() => setShowSettings(true)} title="Settings">
             Settings
           </button>
           <ThemeToggle theme={theme} onToggle={toggleTheme} />
         </header>
-
-        {showTodayError && view !== "today" && (
-          <div className="banner error banner-row banner-slim" role="alert">
-            <span className="banner-text">
-              <b>Today&apos;s build failed.</b> {state.error}
-            </span>
-            <button className="ghost-btn small" onClick={() => setView("today")}>
-              View
-            </button>
-            <button
-              className="icon-btn"
-              onClick={() => setDismissedError(state.error)}
-              title="Dismiss"
-              aria-label="Dismiss"
-            >
-              ✕
-            </button>
-          </div>
-        )}
 
         <main className="main">
           <div className="view-latest" hidden={view !== "latest"}>
@@ -383,7 +220,11 @@ export default function App() {
           </div>
           {todayMounted && (
             <div className="today-pane" hidden={view !== "today"}>
-              {renderToday()}
+              <RemoteToday
+                archiveUrl={archiveUrl}
+                active={view === "today" && !readerOpen && !showSettings}
+                onOpenSettings={() => setShowSettings(true)}
+              />
             </div>
           )}
         </main>
@@ -418,7 +259,7 @@ export default function App() {
           onChangeInterval={changeInterval}
           onClose={() => setShowSettings(false)}
           onSave={savePrompt}
-          canRebuild={!!apiKey}
+          canRebuild={false}
           onSourcesAdopted={() => {
             setSyncNote("Updated from your phone");
             setSourcesRev((n) => n + 1);

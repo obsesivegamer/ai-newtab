@@ -14,7 +14,7 @@ const builtFormat = new Intl.DateTimeFormat(undefined, {
 
 function builtLabel(timestamp: string): string | null {
   const d = new Date(timestamp);
-  return Number.isNaN(d.getTime()) ? null : `Built ${builtFormat.format(d)} on your Mac`;
+  return Number.isNaN(d.getTime()) ? null : `Built ${builtFormat.format(d)}`;
 }
 
 /**
@@ -78,7 +78,7 @@ export function TodayStatic({ origin, active }: { origin: string; active: boolea
     return (
       <>
         <div className="today-strip">
-          <span className="meta today-built">{label ?? "Built on your Mac"}</span>
+          <span className="meta today-built">{label ?? "From the archive"}</span>
           <button type="button" className="ghost-btn small" onClick={() => void load()}>
             Refresh
           </button>
@@ -99,17 +99,22 @@ export function TodayStatic({ origin, active }: { origin: string; active: boolea
     state.status === "empty"
       ? {
           title: "No Today page yet.",
-          body: "Build it once in the extension on your Mac.",
+          body: "Dell builds Today at 5:30 AM.",
         }
       : state.status === "unsupported"
         ? {
             title: "This Amber can’t share Today yet.",
-            body: "It has no homepage endpoint. Update Amber on your Mac and restart it.",
+            body: "It has no homepage endpoint.",
           }
-        : {
-            title: "Couldn’t reach Amber.",
-            body: "Check that your Mac is on and Tailscale is connected, then try again.",
-          };
+        : state.status === "unauthorized"
+          ? {
+              title: "Amber needs a password.",
+              body: "The reader did not accept the request.",
+            }
+          : {
+              title: "Couldn’t reach Amber.",
+              body: "Check that Tailscale is connected, then try again.",
+            };
   return (
     <div className="gate web-gate">
       <div className="meta gate-eyebrow">Today</div>

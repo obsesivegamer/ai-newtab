@@ -135,10 +135,15 @@ function fetchProblem(
   }
   switch (reason) {
     case "unauthorized":
-      return {
-        title: "Sign in to Amber.",
-        message: "This archive requires a password. Sign in, or set the archive password in Settings, then try again.",
-      };
+      return IS_WEB
+        ? {
+            title: "Amber needs a password.",
+            message: "Sign in, then try again.",
+          }
+        : {
+            title: "Amber needs a password.",
+            message: "Enter the username and password in Settings, then try again.",
+          };
     case "amber-down":
       return {
         title: "Amber isn’t running.",
@@ -185,7 +190,11 @@ function fetchProblem(
 
 function failureMessage(reason: string): string {
   if (/responded 404/.test(reason)) return NO_TEXT;
-  if (/responded 401|responded 403/.test(reason)) return "Amber needs you to sign in.";
+  if (/responded 401|responded 403/.test(reason)) {
+    return IS_WEB
+      ? "Sign in, then try again."
+      : "Enter the username and password in Settings, then try again.";
+  }
   if (/responded \d+/.test(reason)) return "Amber answered with an error.";
   return UNREACHABLE;
 }

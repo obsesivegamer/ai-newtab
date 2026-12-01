@@ -6,7 +6,7 @@ There is no server. Three parties are involved, and you run one of them.
 |---|---|---|
 | **Extension** (service worker) | Your browser | Hosts the build: holds the SSE stream, executes `getHistory` / `getPageHtml`, uploads page HTML, persists the homepage |
 | **Extension** (new-tab page(s)) | Your browser | Thin view: subscribes to the worker over a port, renders live progress and the finished homepage |
-| **Amber** (optional) | Your Mac, `127.0.0.1:8080` | Your saved-article archive. Read-only JSON API: article list and full text |
+| **Amber** (optional) | Dell reader, `https://dell-plx-reader.tailf9612a.ts.net` | Your saved-article archive. Read-only JSON API: article list and full text |
 | **Your sources' feeds** (optional) | The publishers, fetched from your browser | The newest articles from the sites you read: title, link, time, blurb. No article text |
 | **Orchestration layer** | Anthropic | Runs the agent loop, persists the session event log, emits `agent.custom_tool_use` |
 | **Session sandbox** | Anthropic | Runs `read` / `grep` / `glob` / `write` over the mounted pages |
@@ -476,7 +476,7 @@ The build phase reuses `history` (`feeds <n>h` as the detail), like `getArchive`
 Amber is a separate local app that saves readable copies of articles. This fork's
 agent leads with it. The host supplies an `ArchiveBridge` (`types.ts`), passed to
 `runHomepageBuild` as `archive`; the extension builds it in `lib/archive.ts` from
-the `archiveUrl` setting (default `http://127.0.0.1:8080`, empty disables it), and
+the `archiveUrl` setting (default `https://dell-plx-reader.tailf9612a.ts.net`, empty disables it), and
 the harness builds an equivalent one from `AMBER_URL`. Without a bridge the
 archive tools answer with an error result and the build runs on history alone.
 
