@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { act, type ReactNode } from "react";
+import { act, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { createArchiveBridge } from "../apps/extension/lib/archive";
 import { Library } from "../apps/extension/entrypoints/newtab/components/Library";
@@ -10,6 +10,7 @@ import {
   classifyArchiveError,
   libraryErrorCopy,
   loadArchiveList,
+  useArchiveList,
   type ArchiveListState,
 } from "../apps/extension/entrypoints/newtab/useArchiveList";
 
@@ -234,5 +235,62 @@ test("a snapshots fetch that never gets a status is retried, and an HTTP status 
     console.log(`LIBRARY gave up after ${hits} attempts with no status → Couldn't reach your Amber library`);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+  }
+});
+
+test("a new reload token fetches the library again after a 401", async () => {
+  let calls = 0;
+  const amber = await listen((path) => {
+    if (path !== "/api/snapshots") return { status: 404, body: "no" };
+    calls += 1;
+    if (calls === 1) return { status: 401, body: "Authentication required." };
+    return { status: 200, body: JSON.stringify(SNAPSHOT) };
+  });
+  try {
+    installDom();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    let root!: Root;
+    function Probe() {
+      const [token, setToken] = useState(0);
+      const archive = useArchiveList(amber.url, token);
+      const label =
+        archive.state.status === "ready"
+          ? archive.state.articles.map((article) => article.title).join(",")
+          : archive.state.status === "error"
+            ? archive.state.kind
+            : archive.state.status;
+      return (
+        <div>
+          <span id="label">{label}</span>
+          <button id="again" type="button" onClick={() => setToken((n) => n + 1)}>
+            again
+          </button>
+        </div>
+      );
+    }
+    await act(async () => {
+      root = createRoot(host);
+      root.render(<Probe />);
+    });
+    for (let i = 0; i < 30 && document.getElementById("label")?.textContent !== "unauthorized"; i++) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    }
+    expect(document.getElementById("label")?.textContent).toBe("unauthorized");
+    await act(async () => {
+      document.getElementById("again")?.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    for (let i = 0; i < 30 && document.getElementById("label")?.textContent !== "Markets shift"; i++) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    }
+    expect(document.getElementById("label")?.textContent).toBe("Markets shift");
+    expect(calls).toBe(2);
+    act(() => root.unmount());
+  } finally {
+    await amber.close();
   }
 });

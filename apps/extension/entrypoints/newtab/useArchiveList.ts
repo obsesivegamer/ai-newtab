@@ -148,8 +148,10 @@ export async function loadArchiveList(
 /**
  * The Library's data: the last 90 days of the archive, newest first.
  * `archiveUrl` is null until settings have loaded, and "" when the archive is off.
+ * `reloadToken` bumps when Settings closes, so a newly saved password is used
+ * even when the address itself did not change.
  */
-export function useArchiveList(archiveUrl: string | null) {
+export function useArchiveList(archiveUrl: string | null, reloadToken = 0) {
   const [state, setState] = useState<ArchiveListState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
 
@@ -174,7 +176,7 @@ export function useArchiveList(archiveUrl: string | null) {
       cancelled = true;
       controller.abort();
     };
-  }, [archiveUrl, attempt]);
+  }, [archiveUrl, attempt, reloadToken]);
 
   const reload = useCallback(() => setAttempt((n) => n + 1), []);
   return { state, reload };

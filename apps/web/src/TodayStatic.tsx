@@ -109,7 +109,7 @@ export function TodayStatic({ origin, active }: { origin: string; active: boolea
         : state.status === "unauthorized"
           ? {
               title: "Amber needs a password.",
-              body: "The reader did not accept the request.",
+              body: "Sign in, then try again.",
             }
           : {
               title: "Couldn’t reach Amber.",
@@ -121,9 +121,19 @@ export function TodayStatic({ origin, active }: { origin: string; active: boolea
       <h1 className="gate-title">{copy.title}</h1>
       <p className="gate-body">{copy.body}</p>
       <div className="gate-actions">
-        <button type="button" className="ghost-btn" onClick={() => void load()}>
-          Check again
-        </button>
+        {state.status === "unauthorized" ? (
+          <button
+            type="button"
+            className="ghost-btn"
+            onClick={() => window.location.assign(`/login?next=${encodeURIComponent("/app/")}`)}
+          >
+            Sign in
+          </button>
+        ) : (
+          <button type="button" className="ghost-btn" onClick={() => void load()}>
+            Check again
+          </button>
+        )}
       </div>
     </div>
   );
