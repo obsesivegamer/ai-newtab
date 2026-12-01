@@ -49,12 +49,12 @@ export default function App() {
   const [latestCursor, setLatestCursor] = useState<string | null>(null);
   /** Stories the reader saved to Amber this session, by link, so Latest marks them at once. */
   const [saved, setSaved] = useState<Map<string, ArchiveArticleMeta>>(() => new Map());
-  /** Bumped when Settings closes: the sources may have changed. */
+  /** Bumped when Settings closes: the sources may have changed, and the library refetches so a saved password is used. */
   const [sourcesRev, setSourcesRev] = useState(0);
   /** A passing line shown when the sources list was replaced by the one Amber holds (edited on the phone). */
   const [syncNote, setSyncNote] = useState<string | null>(null);
   const clearSyncNote = useCallback(() => setSyncNote(null), []);
-  const archive = useArchiveList(archiveUrl);
+  const archive = useArchiveList(archiveUrl, sourcesRev);
 
   useEffect(() => {
     document.title = view === "today" ? "Today" : view === "latest" ? "Latest" : "Library";
