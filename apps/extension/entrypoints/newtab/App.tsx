@@ -19,6 +19,7 @@ import { entryFromArchive, articleKey, latestRowId, type ReaderEntry } from "./r
 import { useTheme } from "./uiPrefs";
 import { useArchiveList } from "./useArchiveList";
 import { useHomepageOpen } from "./useHomepageOpen";
+import { useSettingsClose } from "./useSettingsClose";
 
 /** Where the reader was opened from, which decides its back label and where focus returns. */
 type ReaderOrigin = "latest" | "library" | "today";
@@ -72,22 +73,11 @@ export default function App() {
     });
   }, []);
 
-  // The settings modal may have changed the archive address.
-  const settingsWasOpen = useRef(false);
-  useEffect(() => {
-    if (showSettings) {
-      settingsWasOpen.current = true;
-      return;
-    }
-    if (settingsWasOpen.current) {
-      settingsWasOpen.current = false;
-      setSourcesRev((n) => n + 1);
-    }
-    void loadSettings().then((s) => {
-      setArchiveUrl(s.archiveUrl);
-      setBlockedSites(s.blockedSites);
-    });
-  }, [showSettings]);
+  useSettingsClose(showSettings, loadSettings, (s, refresh) => {
+    setArchiveUrl(s.archiveUrl);
+    setBlockedSites(s.blockedSites);
+    if (refresh) setSourcesRev((n) => n + 1);
+  });
 
   // The model-built homepage may ask to open a story in the Reader: one gate, shared with the web app.
   const { reset: resetOpenRequests } = useHomepageOpen({

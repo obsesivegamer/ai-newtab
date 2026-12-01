@@ -13,6 +13,7 @@ import {
   useArchiveList,
   type ArchiveListState,
 } from "../apps/extension/entrypoints/newtab/useArchiveList";
+import { useSettingsClose } from "../apps/extension/entrypoints/newtab/useSettingsClose";
 
 function installDom() {
   const win = new Window({ url: "http://127.0.0.1/" });
@@ -293,4 +294,40 @@ test("a new reload token fetches the library again after a 401", async () => {
   } finally {
     await amber.close();
   }
+});
+
+test("closing settings applies the loaded address and the refresh together", async () => {
+  installDom();
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  let root!: Root;
+  const applied: string[] = [];
+  function Probe() {
+    const [open, setOpen] = useState(true);
+    useSettingsClose(
+      open,
+      () => new Promise<{ archiveUrl: string }>((resolve) => setTimeout(() => resolve({ archiveUrl: "https://new.example" }), 20)),
+      (settings, refresh) => applied.push(`${settings.archiveUrl}:${refresh}`),
+    );
+    return (
+      <button id="close" type="button" onClick={() => setOpen(false)}>
+        close
+      </button>
+    );
+  }
+  await act(async () => {
+    root = createRoot(host);
+    root.render(<Probe />);
+  });
+  expect(applied).toEqual([]);
+  await act(async () => {
+    document.getElementById("close")?.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  });
+  for (let i = 0; i < 30 && applied.length === 0; i++) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+  }
+  expect(applied).toEqual(["https://new.example:true"]);
+  act(() => root.unmount());
 });
