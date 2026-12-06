@@ -20,7 +20,8 @@ const FORBIDDEN: Array<[RegExp, string]> = [
   [/\bchild_process\b/, "child_process"],
   [/\bDeno\b/, "Deno"],
   [/\bBun\b/, "Bun"],
-  [/from\s+['"](?!react['"])/, "a non-React import"],
+  [/^\s*(?:import|export)\b[^\n]*\bfrom\s+['"](?!react['"])/m, "a non-React import"],
+  [/^\s*import\s*['"](?!react['"])/m, "a non-React import"],
 ];
 
 function forbidden(source: string): string | null {

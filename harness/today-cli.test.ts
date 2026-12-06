@@ -291,6 +291,57 @@ test("the publish check does not run model code with the parent credentials", ()
   }
 });
 
+test("prose that says from is not a non-React import", () => {
+  const source = (head: string, body = "  return <main><h1>Today</h1></main>;") =>
+    [head, "export default function PersonalizedHomepage() {", body, "}", ""].join("\n");
+
+  const dec6 = source(
+    'import React from "react";',
+    [
+      '  const newestIso = "2026-12-06T00:00:00.000Z";',
+      "  const now = Date.now();",
+      "  const stamp = (iso: string, at: number) => iso;",
+      '  return <p>{newestIso ? "Feeds are behind: newest item is from " + stamp(newestIso, now) : "current"}</p>;',
+    ].join("\n"),
+  );
+  const dec3 = source(
+    'import React from "react";',
+    ['  const fmtDate = (iso: string) => iso;', '  return <p>{"the newest item is from " + fmtDate("2026-12-03")}</p>;'].join("\n"),
+  );
+  expect(checkHomepageSource(dec6).ok).toBe(true);
+  expect(checkHomepageSource(dec3).ok).toBe(true);
+  expect(checkHomepageSource(source("import React from 'react';")).ok).toBe(true);
+  expect(
+    checkHomepageSource(
+      source(
+        'import React from "react";\nimport { useState } from "react";',
+        "  const [n] = useState(0);\n  return <main>{n}</main>;",
+      ),
+    ).ok,
+  ).toBe(true);
+
+  for (const head of [
+    'import fs from "fs";\nimport React from "react";',
+    "import x from 'lodash';\nimport React from 'react';",
+    'import React from "react";\nexport { a } from "./b";',
+    'import React from "react";\nimport "fs";',
+    "import React from 'react';\nimport 'lodash';",
+  ]) {
+    const result = checkHomepageSource(source(head));
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toBe("source uses a non-React import");
+  }
+
+  const dynamicImport = checkHomepageSource(
+    source('import React from "react";', '  void import("fs");\n  return <main />;'),
+  );
+  expect(dynamicImport.ok).toBe(false);
+  if (!dynamicImport.ok) expect(dynamicImport.reason).toBe("source uses dynamic import");
+  const required = checkHomepageSource(source('import React from "react";', '  void require("fs");\n  return <main />;'));
+  expect(required.ok).toBe(false);
+  if (!required.ok) expect(required.reason).toBe("source uses require");
+});
+
 test("proxy feed items stay inside the same 36 hour window as a direct fetch", () => {
   const now = Date.parse("2026-11-30T12:00:00Z");
   const item = (id: string, publishedAt?: string) => ({

@@ -72,7 +72,11 @@ async function main() {
     // `export default PersonalizedHomepage;` are both valid.
     ["default-exports the component", /export\s+default\s+(function\s+)?PersonalizedHomepage\b/.test(result.code)],
     ["imports React", /import\s+React/.test(result.code)],
-    ["no non-React imports", !/from\s+['"](?!react['"])[^'"]+['"]/.test(result.code)],
+    [
+      "no non-React imports",
+      !/^\s*(?:import|export)\b[^\n]*\bfrom\s+['"](?!react['"])/m.test(result.code) &&
+        !/^\s*import\s*['"](?!react['"])/m.test(result.code),
+    ],
     ["has real hrefs", /https?:\/\//.test(result.code)],
   ];
 
