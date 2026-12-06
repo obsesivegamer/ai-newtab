@@ -20,13 +20,33 @@ const FORBIDDEN: Array<[RegExp, string]> = [
   [/\bchild_process\b/, "child_process"],
   [/\bDeno\b/, "Deno"],
   [/\bBun\b/, "Bun"],
-  [/from\s+['"](?!react['"])/, "a non-React import"],
 ];
 
 function forbidden(source: string): string | null {
   for (const [pattern, name] of FORBIDDEN) {
     if (pattern.test(source)) return `source uses ${name}`;
   }
+  return null;
+}
+
+/**
+ * Sucrase rewrites import and export-from into require(). The only allowed
+ * module is "react". keepUnusedImports retains an unused import; import type
+ * is erased.
+ */
+export function nonReactImportReason(source: string): string | null {
+  let js: string;
+  try {
+    js = transform(source, {
+      transforms: ["typescript", "jsx", "imports"],
+      jsxRuntime: "classic",
+      keepUnusedImports: true,
+    }).code;
+  } catch (err) {
+    return `transpile failed: ${err instanceof Error ? err.message : err}`;
+  }
+  const modules = [...js.matchAll(/\brequire\(\s*['"]([^'"]+)['"]\s*\)/g)].map((match) => match[1]);
+  if (modules.some((name) => name !== "react")) return "source uses a non-React import";
   return null;
 }
 
@@ -42,11 +62,7 @@ export function checkHomepageSource(source: string): HomepageCheck {
   if (!/export\s+default\b/.test(source)) return { ok: false, reason: "source does not default-export the component" };
   const blocked = forbidden(source);
   if (blocked) return { ok: false, reason: blocked };
-
-  try {
-    transform(source, { transforms: ["typescript", "jsx", "imports"], jsxRuntime: "classic" });
-  } catch (err) {
-    return { ok: false, reason: `transpile failed: ${err instanceof Error ? err.message : err}` };
-  }
+  const imports = nonReactImportReason(source);
+  if (imports) return { ok: false, reason: imports };
   return { ok: true, bytes };
 }

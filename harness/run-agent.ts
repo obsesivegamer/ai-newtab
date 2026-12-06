@@ -21,6 +21,7 @@ import {
   harnessFeeds,
   nodeBridge,
 } from "./node-bridge";
+import { nonReactImportReason } from "./today/verify";
 
 async function main() {
   const apiKey = process.env.ANTHROPIC_API_KEY;
@@ -72,7 +73,7 @@ async function main() {
     // `export default PersonalizedHomepage;` are both valid.
     ["default-exports the component", /export\s+default\s+(function\s+)?PersonalizedHomepage\b/.test(result.code)],
     ["imports React", /import\s+React/.test(result.code)],
-    ["no non-React imports", !/from\s+['"](?!react['"])[^'"]+['"]/.test(result.code)],
+    ["no non-React imports", nonReactImportReason(result.code) === null],
     ["has real hrefs", /https?:\/\//.test(result.code)],
   ];
 
