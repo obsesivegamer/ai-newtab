@@ -308,15 +308,35 @@ test("prose that says from is not a non-React import", () => {
     'import React from "react";',
     ['  const fmtDate = (iso: string) => iso;', '  return <p>{"the newest item is from " + fmtDate("2026-12-03")}</p>;'].join("\n"),
   );
+  const spoken = source(
+    'import React from "react";',
+    [
+      "  const note = `",
+      'import duties from "China" rose',
+      "`;",
+      "  return (",
+      "    <section>",
+      'export controls from "Washington" tighten',
+      "    </section>",
+      "  );",
+    ].join("\n"),
+  );
   expect(checkHomepageSource(dec6).ok).toBe(true);
   expect(checkHomepageSource(dec3).ok).toBe(true);
+  expect(checkHomepageSource(spoken).ok).toBe(true);
   expect(checkHomepageSource(source("import React from 'react';")).ok).toBe(true);
+  expect(checkHomepageSource(source('import React from "react";\nimport type { X } from "x";')).ok).toBe(true);
   expect(
     checkHomepageSource(
       source(
         'import React from "react";\nimport { useState } from "react";',
         "  const [n] = useState(0);\n  return <main>{n}</main>;",
       ),
+    ).ok,
+  ).toBe(true);
+  expect(
+    checkHomepageSource(
+      source('import React, {\n  useState,\n} from "react";', "  const [n] = useState(0);\n  return <main>{n}</main>;"),
     ).ok,
   ).toBe(true);
 
@@ -326,10 +346,16 @@ test("prose that says from is not a non-React import", () => {
     'import React from "react";\nexport { a } from "./b";',
     'import React from "react";\nimport "fs";',
     "import React from 'react';\nimport 'lodash';",
+    'import React from "react";\nimport {\n  a,\n  b\n} from "fs";',
+    'import React from "react";\nimport {\n  Card,\n  CardHeader,\n} from "@/components/ui/card";',
+    'import React from "react";\nimport x,\n  { y } from "lodash";',
+    'import React from "react";\nimport fs\n  from "fs";',
+    'import React from "react";\nexport {\n  a\n} from "./b";',
+    'import React from "react";\nexport *\n  from "./b";',
+    'import React from "react";\n/* hi */ import fs from "fs";',
   ]) {
     const result = checkHomepageSource(source(head));
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.reason).toBe("source uses a non-React import");
+    expect({ head, result }).toEqual({ head, result: { ok: false, reason: "source uses a non-React import" } });
   }
 
   const dynamicImport = checkHomepageSource(
